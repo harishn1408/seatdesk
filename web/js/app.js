@@ -11,7 +11,6 @@ const destinationInput = document.getElementById("destination");
 const maxFareInput = document.getElementById("max-fare");
 
 const messageEl = document.getElementById("message");
-const reloadStatusEl = document.getElementById("reload-status");
 const tripListEl = document.getElementById("trip-list");
 
 const studioMessageEl = document.getElementById("studio-message");
@@ -51,7 +50,13 @@ function setStudioMessage(text) {
 }
 
 function showStudioDetail(data, fallback) {
-  setStudioMessage(data && typeof data.detail === "string" ? data.detail : fallback);
+  if (data && typeof data.detail === "string") {
+    setStudioMessage(data.detail);
+  } else if (data && Array.isArray(data.detail) && data.detail[0] && typeof data.detail[0].msg === "string") {
+    setStudioMessage(data.detail[0].msg);
+  } else {
+    setStudioMessage(fallback);
+  }
 }
 
 function reportStudioOffline() {
@@ -120,9 +125,6 @@ function loadTrips(updateMessage) {
   }
 
   tripListEl.setAttribute("aria-busy", "true");
-  if (reloadStatusEl) {
-    reloadStatusEl.hidden = true;
-  }
   fetch(buildTripsUrl(origin, destination, maxFare))
     .then(res => res.json())
     .then(data => {
@@ -142,9 +144,6 @@ function loadTrips(updateMessage) {
       tripListEl.removeAttribute("aria-busy");
       if (updateMessage) {
         setMessage("Could not reach SeatDesk");
-      } else if (reloadStatusEl) {
-        reloadStatusEl.hidden = false;
-        reloadStatusEl.textContent = "Could not refresh trip list";
       }
     });
 }
@@ -176,6 +175,7 @@ loginForm.addEventListener("submit", event => {
 logoutBtn.addEventListener("click", () => {
   localStorage.removeItem(TOKEN_KEY);
   setMessage("Signed out");
+  setStudioMessage("");
   deskContentEl.replaceChildren();
 });
 
@@ -633,8 +633,9 @@ deskContentEl.addEventListener("click", event => {
   const conductorStatus = event.target.getAttribute("data-conductor-status");
   if (conductorStatus) {
     const idField = document.getElementById("conductor-booking-id");
-    const bid = Number(idField ? idField.value : 0);
-    if (!bid) {
+    const rawId = idField ? idField.value.trim() : "";
+    const bid = Number(rawId);
+    if (!rawId || !Number.isInteger(bid) || bid <= 0) {
       setStudioMessage("Enter a valid booking ID");
       return;
     }
