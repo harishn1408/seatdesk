@@ -2,13 +2,11 @@
 import logging
 import threading
 import time
-import uuid
 from datetime import datetime, timedelta
 from pathlib import Path
 
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Query, Request, status as http_status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.middleware.gzip import GZipMiddleware
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, joinedload
 
@@ -66,29 +64,14 @@ _ADVISORY_VECTORS = [
 
 app = FastAPI(title="SeatDesk API", version="1.0.0")
 
-app.add_middleware(GZipMiddleware, minimum_size=500)
-
 
 @app.middleware("http")
 async def process_time_middleware(request: Request, call_next):
-    request_id = str(uuid.uuid4())
-    request.state.request_id = request_id
     start = time.perf_counter()
     response = await call_next(request)
     elapsed = time.perf_counter() - start
     response.headers["X-Process-Time"] = f"{elapsed:.6f}"
-    response.headers["X-Request-ID"] = request_id
-    response.headers["X-Content-Type-Options"] = "nosniff"
-    response.headers["X-Frame-Options"] = "DENY"
-    response.headers["Referrer-Policy"] = "no-referrer"
-    logger.info(
-        "request_id=%s %s %s -> %s (%.6fs)",
-        request_id,
-        request.method,
-        request.url.path,
-        response.status_code,
-        elapsed,
-    )
+    logger.info("%s %s -> %s (%.6fs)", request.method, request.url.path, response.status_code, elapsed)
     return response
 
 
@@ -253,8 +236,7 @@ def create_booking(
     current_user: User = Depends(require_roles("passenger")),
     db: Session = Depends(get_db),
 ) -> Booking:
-    _BOOKING_LOCK.acquire()
-    try:
+    with _BOOKING_LOCK:
         trip = db.get(Trip, payload.trip_id)
         if trip is None:
             raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail="Trip not found")
@@ -290,8 +272,6 @@ def create_booking(
             booking.amount_inr,
         )
         return booking
-    finally:
-        _BOOKING_LOCK.release()
 
 
 @app.get("/bookings", response_model=BookingPage)
@@ -339,15 +319,16 @@ def pay_booking(
     current_user: User = Depends(require_roles("passenger")),
     db: Session = Depends(get_db),
 ) -> Booking:
-    booking = _get_owned_booking(db, booking_id, current_user.id)
-    if booking.status != "held":
-        raise HTTPException(status_code=http_status.HTTP_400_BAD_REQUEST, detail="Only held bookings can be paid")
+    with _BOOKING_LOCK:
+        booking = _get_owned_booking(db, booking_id, current_user.id)
+        if booking.status != "held":
+            raise HTTPException(status_code=http_status.HTTP_400_BAD_REQUEST, detail="Only held bookings can be paid")
 
-    booking.status = "confirmed"
-    db.add(LedgerEntry(booking_id=booking.id, entry_type="charge", amount_inr=booking.amount_inr))
-    db.commit()
-    db.refresh(booking)
-    return booking
+        booking.status = "confirmed"
+        db.add(LedgerEntry(booking_id=booking.id, entry_type="charge", amount_inr=booking.amount_inr))
+        db.commit()
+        db.refresh(booking)
+        return booking
 
 
 @app.patch("/bookings/{booking_id}/status", response_model=BookingOut)
@@ -357,19 +338,20 @@ def update_booking_status(
     _current_user: User = Depends(require_roles("operator", "conductor")),
     db: Session = Depends(get_db),
 ) -> Booking:
-    booking = db.get(Booking, booking_id)
-    if booking is None:
-        raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail="Booking not found")
-    if (booking.status, payload.status) not in ALLOWED_STATUS_MOVES:
-        raise HTTPException(
-            status_code=http_status.HTTP_400_BAD_REQUEST,
-            detail=f"Cannot move booking from {booking.status} to {payload.status}",
-        )
+    with _BOOKING_LOCK:
+        booking = db.get(Booking, booking_id)
+        if booking is None:
+            raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail="Booking not found")
+        if (booking.status, payload.status) not in ALLOWED_STATUS_MOVES:
+            raise HTTPException(
+                status_code=http_status.HTTP_400_BAD_REQUEST,
+                detail=f"Cannot move booking from {booking.status} to {payload.status}",
+            )
 
-    booking.status = payload.status
-    db.commit()
-    db.refresh(booking)
-    return booking
+        booking.status = payload.status
+        db.commit()
+        db.refresh(booking)
+        return booking
 
 
 @app.post("/bookings/{booking_id}/cancel", response_model=CancelResponse)
@@ -378,21 +360,22 @@ def cancel_booking(
     current_user: User = Depends(require_roles("passenger")),
     db: Session = Depends(get_db),
 ) -> CancelResponse:
-    booking = _get_owned_booking(db, booking_id, current_user.id, with_trip=True)
-    if booking.status not in ("held", "confirmed"):
-        raise HTTPException(status_code=http_status.HTTP_400_BAD_REQUEST, detail="Booking cannot be cancelled")
+    with _BOOKING_LOCK:
+        booking = _get_owned_booking(db, booking_id, current_user.id, with_trip=True)
+        if booking.status not in ("held", "confirmed"):
+            raise HTTPException(status_code=http_status.HTTP_400_BAD_REQUEST, detail="Booking cannot be cancelled")
 
-    refund_inr = 0
-    if booking.status == "confirmed":
-        hours = hours_until(booking.trip.departure_at, DESK_NOW)
-        pct = 90 if hours >= 24 else (50 if hours >= 12 else 0)
-        refund_inr = booking.amount_inr * pct // 100
-        if refund_inr > 0:
-            db.add(LedgerEntry(booking_id=booking.id, entry_type="refund", amount_inr=refund_inr))
+        refund_inr = 0
+        if booking.status == "confirmed":
+            hours = hours_until(booking.trip.departure_at, DESK_NOW)
+            pct = 90 if hours >= 24 else (50 if hours >= 12 else 0)
+            refund_inr = booking.amount_inr * pct // 100
+            if refund_inr > 0:
+                db.add(LedgerEntry(booking_id=booking.id, entry_type="refund", amount_inr=refund_inr))
 
-    booking.status = "cancelled"
-    db.commit()
-    return CancelResponse(id=booking.id, status="cancelled", refund_inr=refund_inr)
+        booking.status = "cancelled"
+        db.commit()
+        return CancelResponse(id=booking.id, status="cancelled", refund_inr=refund_inr)
 
 
 @app.get("/operator/summary", response_model=OperatorSummary)
@@ -448,16 +431,17 @@ def release_stale_holds(
     _current_user: User = Depends(require_roles("operator")),
     db: Session = Depends(get_db),
 ) -> ReleaseHoldsResponse:
-    stale_bookings = db.scalars(
-        select(Booking)
-        .where(Booking.status == "held", Booking.created_at < STALE_HOLD_CUTOFF)
-        .order_by(Booking.id.asc())
-    ).all()
-    released_ids = [booking.id for booking in stale_bookings]
-    for booking in stale_bookings:
-        booking.status = "cancelled"
-    db.commit()
-    return ReleaseHoldsResponse(released=len(released_ids), booking_ids=released_ids)
+    with _BOOKING_LOCK:
+        stale_bookings = db.scalars(
+            select(Booking)
+            .where(Booking.status == "held", Booking.created_at < STALE_HOLD_CUTOFF)
+            .order_by(Booking.id.asc())
+        ).all()
+        released_ids = [booking.id for booking in stale_bookings]
+        for booking in stale_bookings:
+            booking.status = "cancelled"
+        db.commit()
+        return ReleaseHoldsResponse(released=len(released_ids), booking_ids=released_ids)
 
 
 @app.get("/routes/{route_id}/timetable", response_model=list[TimetableEntry])

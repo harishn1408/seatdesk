@@ -1,9 +1,12 @@
 """Standard-library tests for SeatDesk API checkpoints using an isolated temp DB."""
+import concurrent.futures
 import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+
+from sqlalchemy import select
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT_DIR))
@@ -18,6 +21,7 @@ from algo import cosine_similarity
 import db as db_module
 from load_seed import load
 import main
+from models import LedgerEntry
 
 main.NOTIFICATION_LOG = Path(_TMP_DIR.name) / "notifications.log"
 load()
@@ -123,6 +127,24 @@ class TestSeatDesk(unittest.TestCase):
         response = client.patch(f"/bookings/{booking_id}/status", json={"status": "boarded"}, headers={"Authorization": "Bearer " + self._conductor_token})
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["status"], "boarded")
+
+    def test_concurrent_pay_and_cancel_no_duplicate_ledger(self):
+        headers = {"Authorization": "Bearer " + self._token}
+        created = client.post("/bookings", json={"trip_id": 44, "seats": 1}, headers=headers)
+        self.assertEqual(created.status_code, 201)
+        bid = created.json()["id"]
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+            pay_codes = [f.result() for f in [pool.submit(lambda: TestClient(main.app).post(f"/bookings/{bid}/pay", headers=headers).status_code) for _ in range(4)]]
+        self.assertEqual(sorted(pay_codes), [200, 400, 400, 400])
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+            cancel_codes = [f.result() for f in [pool.submit(lambda: TestClient(main.app).post(f"/bookings/{bid}/cancel", headers=headers).status_code) for _ in range(4)]]
+        self.assertEqual(sorted(cancel_codes), [200, 400, 400, 400])
+
+        with db_module.SessionLocal() as session:
+            entries = session.scalars(select(LedgerEntry).where(LedgerEntry.booking_id == bid)).all()
+        self.assertEqual([e.entry_type for e in sorted(entries, key=lambda x: x.id)], ["charge", "refund"])
 
 
 if __name__ == "__main__":

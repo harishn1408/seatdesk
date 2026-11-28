@@ -40,9 +40,8 @@ def verify_password(password: str, password_hash: str) -> bool:
 
 def create_access_token(user_id: int, role: str) -> str:
     """Sign an HS256 JWT with string sub, role, and wall-clock UTC expiry."""
-    now = datetime.now(timezone.utc)
-    exp = now + timedelta(minutes=JWT_EXPIRE_MINUTES)
-    payload = {"sub": str(user_id), "role": role, "iat": now, "nbf": now, "exp": exp}
+    exp = datetime.now(timezone.utc) + timedelta(minutes=JWT_EXPIRE_MINUTES)
+    payload = {"sub": str(user_id), "role": role, "exp": exp}
     return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
 
 
