@@ -282,6 +282,7 @@ function renderAiSearch(data) {
 
 function runAiSearch(queryText, showMessage = true) {
   if (!queryText) {
+    setStudioMessage("Enter a search query");
     return;
   }
   aiSearchTrips(queryText)
@@ -525,6 +526,7 @@ function loadRoleDesk(showMessage = true) {
         const form = document.createElement("form");
         form.id = "conductor-form";
         form.className = "inline-action-form";
+        form.addEventListener("submit", event => event.preventDefault());
         const idInput = document.createElement("input");
         idInput.id = "conductor-booking-id";
         idInput.type = "number";
