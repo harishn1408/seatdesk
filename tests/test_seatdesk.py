@@ -1,11 +1,13 @@
 """Standard-library tests for SeatDesk API checkpoints using an isolated temp DB."""
 import concurrent.futures
+from datetime import datetime, timedelta, timezone
 import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
+import jwt
 from sqlalchemy import select
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
@@ -22,6 +24,7 @@ import db as db_module
 from load_seed import load
 import main
 from models import LedgerEntry
+import security
 
 main.NOTIFICATION_LOG = Path(_TMP_DIR.name) / "notifications.log"
 load()
@@ -145,6 +148,31 @@ class TestSeatDesk(unittest.TestCase):
         with db_module.SessionLocal() as session:
             entries = session.scalars(select(LedgerEntry).where(LedgerEntry.booking_id == bid)).all()
         self.assertEqual([e.entry_type for e in sorted(entries, key=lambda x: x.id)], ["charge", "refund"])
+
+    def test_large_int_bounds_avoid_server_errors(self):
+        headers = {"Authorization": "Bearer " + self._token}
+        cond_headers = {"Authorization": "Bearer " + self._conductor_token}
+        huge = 99_999_999_999_999_999_999
+        huge_sub = jwt.encode(
+            {"sub": str(huge), "role": "passenger", "exp": datetime.now(timezone.utc) + timedelta(minutes=5)},
+            security.JWT_SECRET,
+            algorithm=security.JWT_ALGORITHM,
+        )
+        cases = [
+            (client.get(f"/trips/{huge}"), 404),
+            (client.post("/bookings", json={"trip_id": huge, "seats": 1}, headers=headers), 404),
+            (client.post(f"/bookings/{huge}/pay", headers=headers), 404),
+            (client.post(f"/bookings/{huge}/cancel", headers=headers), 404),
+            (client.patch(f"/bookings/{huge}/status", json={"status": "boarded"}, headers=cond_headers), 404),
+            (client.get(f"/routes/{huge}/timetable", params={"operator_a": "A", "operator_b": "B"}), 404),
+            (client.get("/trips", params={"max_fare": huge}), 422),
+            (client.get("/trips", params={"page": huge}), 422),
+            (client.get("/bookings", params={"page": huge}, headers=headers), 422),
+            (client.post("/ai/search", json={"query": f"Pune to Goa under {huge}"}), 200),
+            (client.get("/auth/me", headers={"Authorization": f"Bearer {huge_sub}"}), 401),
+        ]
+        for resp, expected_status in cases:
+            self.assertEqual(resp.status_code, expected_status, resp.text)
 
 
 if __name__ == "__main__":

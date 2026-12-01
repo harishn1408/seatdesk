@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from advisories import ADVISORIES
 from algo import cosine_similarity, merge_sorted
-from db import get_db
+from db import DB_INT_MAX, get_db
 from llm_client import LLMParseError, extract_trip_query
 from mock_llm import mock_embed
 from models import Booking, LedgerEntry, Route, Trip, User
@@ -50,6 +50,20 @@ logger = logging.getLogger("seatdesk")
 ACTIVE_SEAT_STATUSES = ("held", "confirmed", "boarded", "completed")
 # shortcut: process-local lock only, upgrade to a DB row lock for multi-worker deployments
 _BOOKING_LOCK = threading.Lock()
+
+
+def _get_by_id_or_404(db: Session, model, row_id: int, detail: str, options: tuple = ()):
+    """Fetch a row by positive 32-bit integer primary key or raise 404 before SQL execution."""
+    if row_id < 1 or row_id > DB_INT_MAX:
+        raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail=detail)
+    row = (
+        db.scalar(select(model).options(*options).where(model.id == row_id))
+        if options
+        else db.get(model, row_id)
+    )
+    if row is None:
+        raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail=detail)
+    return row
 ALLOWED_STATUS_MOVES = {
     ("confirmed", "boarded"),
     ("boarded", "completed"),
@@ -155,7 +169,8 @@ def _search_future_trips(
         stmt = stmt.where(func.lower(Route.destination) == destination_clean)
     if bus_type_clean:
         stmt = stmt.where(func.lower(Trip.bus_type) == bus_type_clean)
-    if max_fare is not None:
+    # Skip SQL upper-bound filter when extracted AI fare exceeds 32-bit SQL INTEGER ceiling.
+    if max_fare is not None and max_fare <= DB_INT_MAX:
         stmt = stmt.where(Trip.fare_inr <= max_fare)
 
     total = int(db.scalar(select(func.count()).select_from(stmt.subquery())) or 0)
@@ -211,8 +226,8 @@ def list_trips(
     origin: str | None = None,
     destination: str | None = None,
     bus_type: str | None = None,
-    max_fare: int | None = Query(default=None, gt=0),
-    page: int = Query(default=1, ge=1),
+    max_fare: int | None = Query(default=None, gt=0, le=DB_INT_MAX),
+    page: int = Query(default=1, ge=1, le=DB_INT_MAX // 50),
     limit: int = Query(default=10, ge=1, le=50),
     db: Session = Depends(get_db),
 ) -> TripPage:
@@ -222,9 +237,7 @@ def list_trips(
 
 @app.get("/trips/{trip_id}", response_model=TripOut)
 def get_trip(trip_id: int, db: Session = Depends(get_db)) -> TripOut:
-    trip = db.scalar(select(Trip).options(joinedload(Trip.route)).where(Trip.id == trip_id))
-    if trip is None:
-        raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail="Trip not found")
+    trip = _get_by_id_or_404(db, Trip, trip_id, "Trip not found", options=(joinedload(Trip.route),))
     booked = _booked_seats_by_trip(db, [trip.id]).get(trip.id, 0)
     return _trip_to_out(trip, booked)
 
@@ -237,9 +250,7 @@ def create_booking(
     db: Session = Depends(get_db),
 ) -> Booking:
     with _BOOKING_LOCK:
-        trip = db.get(Trip, payload.trip_id)
-        if trip is None:
-            raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail="Trip not found")
+        trip = _get_by_id_or_404(db, Trip, payload.trip_id, "Trip not found")
         if trip.departure_at < DESK_NOW:
             raise HTTPException(status_code=http_status.HTTP_400_BAD_REQUEST, detail="Trip has already departed")
 
@@ -277,7 +288,7 @@ def create_booking(
 @app.get("/bookings", response_model=BookingPage)
 def list_bookings(
     status: str | None = None,
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=DB_INT_MAX // 50),
     limit: int = Query(default=10, ge=1, le=50),
     current_user: User = Depends(require_roles("passenger", "operator")),
     db: Session = Depends(get_db),
@@ -302,12 +313,8 @@ def _get_owned_booking(
     passenger_id: int,
     with_trip: bool = False,
 ) -> Booking:
-    stmt = select(Booking).where(Booking.id == booking_id)
-    if with_trip:
-        stmt = stmt.options(joinedload(Booking.trip))
-    booking = db.scalar(stmt)
-    if booking is None:
-        raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail="Booking not found")
+    options = (joinedload(Booking.trip),) if with_trip else ()
+    booking = _get_by_id_or_404(db, Booking, booking_id, "Booking not found", options=options)
     if booking.passenger_id != passenger_id:
         raise HTTPException(status_code=http_status.HTTP_403_FORBIDDEN, detail="Not your booking")
     return booking
@@ -339,9 +346,7 @@ def update_booking_status(
     db: Session = Depends(get_db),
 ) -> Booking:
     with _BOOKING_LOCK:
-        booking = db.get(Booking, booking_id)
-        if booking is None:
-            raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail="Booking not found")
+        booking = _get_by_id_or_404(db, Booking, booking_id, "Booking not found")
         if (booking.status, payload.status) not in ALLOWED_STATUS_MOVES:
             raise HTTPException(
                 status_code=http_status.HTTP_400_BAD_REQUEST,
@@ -451,8 +456,7 @@ def get_route_timetable(
     operator_b: str = Query(...),
     db: Session = Depends(get_db),
 ) -> list[TimetableEntry]:
-    if db.get(Route, route_id) is None:
-        raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail="Route not found")
+    _get_by_id_or_404(db, Route, route_id, "Route not found")
 
     trips = db.scalars(
         select(Trip)

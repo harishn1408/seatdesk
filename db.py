@@ -10,6 +10,8 @@ load_dotenv()
 
 DATABASE_URL = os.getenv("DATABASE_URL") or "sqlite:///./seatdesk.db"
 IS_SQLITE = DATABASE_URL.startswith("sqlite")
+# Signed 32-bit SQL INTEGER ceiling shared across SQLite and PostgreSQL queries.
+DB_INT_MAX = 2_147_483_647
 
 engine = create_engine(
     DATABASE_URL,

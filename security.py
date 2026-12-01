@@ -10,7 +10,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jwt import InvalidTokenError
 from sqlalchemy.orm import Session
 
-from db import get_db
+from db import DB_INT_MAX, get_db
 from models import User
 
 load_dotenv()
@@ -64,6 +64,8 @@ def get_current_user(
     except (InvalidTokenError, KeyError, TypeError, ValueError) as exc:
         raise unauthorized from exc
 
+    if user_id < 1 or user_id > DB_INT_MAX:
+        raise unauthorized
     user = db.get(User, user_id)
     if user is None:
         raise unauthorized

@@ -49,14 +49,18 @@ function setStudioMessage(text) {
   studioMessageEl.textContent = text;
 }
 
-function showStudioDetail(data, fallback) {
+function extractDetail(data, fallback) {
   if (data && typeof data.detail === "string") {
-    setStudioMessage(data.detail);
-  } else if (data && Array.isArray(data.detail) && data.detail[0] && typeof data.detail[0].msg === "string") {
-    setStudioMessage(data.detail[0].msg);
-  } else {
-    setStudioMessage(fallback);
+    return data.detail;
   }
+  if (data && Array.isArray(data.detail) && data.detail[0] && typeof data.detail[0].msg === "string") {
+    return data.detail[0].msg;
+  }
+  return fallback;
+}
+
+function showStudioDetail(data, fallback) {
+  setStudioMessage(extractDetail(data, fallback));
 }
 
 function reportStudioOffline() {
@@ -130,8 +134,11 @@ function loadTrips(updateMessage) {
     .then(data => {
       tripListEl.removeAttribute("aria-busy");
       if (!Array.isArray(data.items)) {
-        if (updateMessage && typeof data.detail === "string") {
-          setMessage(data.detail);
+        if (updateMessage) {
+          const detail = extractDetail(data, "");
+          if (detail) {
+            setMessage(detail);
+          }
         }
         return;
       }
@@ -163,8 +170,11 @@ loginForm.addEventListener("submit", event => {
       if (result.status === 200 && result.data.access_token) {
         localStorage.setItem(TOKEN_KEY, result.data.access_token);
         setMessage(`Logged in as ${email}`);
-      } else if (typeof result.data.detail === "string") {
-        setMessage(result.data.detail);
+      } else {
+        const detail = extractDetail(result.data, "");
+        if (detail) {
+          setMessage(detail);
+        }
       }
     })
     .catch(() => {
@@ -190,18 +200,26 @@ tripListEl.addEventListener("click", event => {
     return;
   }
 
-  const tripId = Number(event.target.getAttribute("data-trip-id"));
+  const btn = event.target;
+  const tripId = Number(btn.getAttribute("data-trip-id"));
+  btn.disabled = true;
   createBookingRequest(tripId, token)
     .then(result => {
       if (result.status === 201) {
         setMessage(`Seat held: booking #${result.data.id}, INR ${result.data.amount_inr}`);
         loadTrips(false);
-      } else if (typeof result.data.detail === "string") {
-        setMessage(result.data.detail);
+      } else {
+        const detail = extractDetail(result.data, "");
+        if (detail) {
+          setMessage(detail);
+        }
       }
     })
     .catch(() => {
       setMessage("Could not reach SeatDesk");
+    })
+    .finally(() => {
+      btn.disabled = false;
     });
 });
 
@@ -325,7 +343,12 @@ aiResultsEl.addEventListener("click", event => {
     setStudioMessage("Please log in first");
     return;
   }
-  const tripId = Number(event.target.getAttribute("data-trip-id"));
+  const btn = event.target;
+  if (btn.disabled) {
+    return;
+  }
+  const tripId = Number(btn.getAttribute("data-trip-id"));
+  btn.disabled = true;
   createBookingRequest(tripId, token)
     .then(res => {
       if (res.status === 201) {
@@ -338,7 +361,10 @@ aiResultsEl.addEventListener("click", event => {
         showStudioDetail(res.data, "Could not create booking");
       }
     })
-    .catch(reportStudioOffline);
+    .catch(reportStudioOffline)
+    .finally(() => {
+      btn.disabled = false;
+    });
 });
 
 function runAdvisorySearch(queryText) {
@@ -610,8 +636,12 @@ function loadRoleDesk(showMessage = true) {
 
 loadDeskBtn.addEventListener("click", () => loadRoleDesk(true));
 
-function runDeskRequest(promise, onSuccess, fallback) {
-  promise
+function runDeskRequest(btn, makeRequest, onSuccess, fallback) {
+  if (btn.disabled) {
+    return;
+  }
+  btn.disabled = true;
+  makeRequest()
     .then(res => {
       if (res.status === 200) {
         onSuccess(res);
@@ -619,11 +649,18 @@ function runDeskRequest(promise, onSuccess, fallback) {
         showStudioDetail(res.data, fallback);
       }
     })
-    .catch(reportStudioOffline);
+    .catch(reportStudioOffline)
+    .finally(() => {
+      btn.disabled = false;
+    });
 }
 
 deskContentEl.addEventListener("click", event => {
   if (!(event.target instanceof Element)) {
+    return;
+  }
+  const btn = event.target.closest("button");
+  if (!btn || btn.disabled) {
     return;
   }
   const token = localStorage.getItem(TOKEN_KEY);
@@ -632,7 +669,7 @@ deskContentEl.addEventListener("click", event => {
     return;
   }
 
-  const conductorStatus = event.target.getAttribute("data-conductor-status");
+  const conductorStatus = btn.getAttribute("data-conductor-status");
   if (conductorStatus) {
     const idField = document.getElementById("conductor-booking-id");
     const rawId = idField ? idField.value.trim() : "";
@@ -642,20 +679,22 @@ deskContentEl.addEventListener("click", event => {
       return;
     }
     runDeskRequest(
-      updateBookingStatusRequest(bid, conductorStatus, token),
+      btn,
+      () => updateBookingStatusRequest(bid, conductorStatus, token),
       res => setStudioMessage(`Booking #${res.data.id} moved to ${res.data.status}`),
       "Could not update booking"
     );
     return;
   }
 
-  const action = event.target.getAttribute("data-action");
+  const action = btn.getAttribute("data-action");
   if (!action) {
     return;
   }
   if (action === "release-stale") {
     runDeskRequest(
-      releaseStaleHoldsRequest(token),
+      btn,
+      () => releaseStaleHoldsRequest(token),
       res => {
         setStudioMessage(`Released ${res.data.released} stale hold(s): [${res.data.booking_ids.join(", ")}]`);
         loadRoleDesk(false);
@@ -666,10 +705,11 @@ deskContentEl.addEventListener("click", event => {
     return;
   }
 
-  const bookingId = Number(event.target.getAttribute("data-booking-id"));
+  const bookingId = Number(btn.getAttribute("data-booking-id"));
   if (action === "pay") {
     runDeskRequest(
-      payBookingRequest(bookingId, token),
+      btn,
+      () => payBookingRequest(bookingId, token),
       res => {
         setStudioMessage(`Booking #${res.data.id} confirmed (INR ${res.data.amount_inr} charged)`);
         loadRoleDesk(false);
@@ -678,7 +718,8 @@ deskContentEl.addEventListener("click", event => {
     );
   } else if (action === "cancel") {
     runDeskRequest(
-      cancelBookingRequest(bookingId, token),
+      btn,
+      () => cancelBookingRequest(bookingId, token),
       res => {
         setStudioMessage(`Booking #${res.data.id} cancelled · refund INR ${res.data.refund_inr}`);
         loadRoleDesk(false);
@@ -688,7 +729,8 @@ deskContentEl.addEventListener("click", event => {
     );
   } else if (action === "boarded" || action === "completed") {
     runDeskRequest(
-      updateBookingStatusRequest(bookingId, action, token),
+      btn,
+      () => updateBookingStatusRequest(bookingId, action, token),
       res => {
         setStudioMessage(`Booking #${res.data.id} updated to ${res.data.status}`);
         loadRoleDesk(false);
