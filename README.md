@@ -55,15 +55,15 @@ Open `http://localhost:5500` in your browser (API docs are available at `http://
 | --- | --- | --- | --- |
 | `GET /health` | anyone | `200` `{"status": "ok"}` | — |
 | `POST /auth/register` | anyone | `201` `{"access_token", "token_type"}` | `400` email exists; `422` missing field or password `< 8` chars / `> 72` bytes |
-| `POST /auth/login` | anyone | `200` `{"access_token", "token_type"}` | `401` `Wrong email or password` |
+| `POST /auth/login` | anyone | `200` `{"access_token", "token_type"}` | `401` `Wrong email or password`; `422` missing field |
 | `GET /auth/me` | signed-in user | `200` `{id, email, full_name, role}` | `401` missing, invalid, or expired token |
 | `GET /trips` | anyone | `200` paged future trips (`items`, `total`, `page`, `limit`) | `422` invalid query constraint |
 | `GET /trips/{trip_id}` | anyone | `200` one trip with `seats_left` | `404` unknown trip |
 | `POST /bookings` | `passenger` | `201` new held booking | `401`, `403`, `422`, `404`, `400` departed or insufficient seats |
 | `GET /bookings` | `passenger` (own), `operator` (all) | `200` paged bookings | `401`; `403` for `conductor` |
-| `POST /bookings/{booking_id}/pay` | `passenger` (owner) | `200` confirmed booking | `403` not owner/role; `400` not `held`; `404` |
-| `PATCH /bookings/{booking_id}/status` | `operator`, `conductor` | `200` updated booking | `403`; `422` invalid status literal; `400` invalid move; `404` |
-| `POST /bookings/{booking_id}/cancel` | `passenger` (owner) | `200` `{"id", "status": "cancelled", "refund_inr"}` | `403` not owner/role; `400` not cancellable; `404` |
+| `POST /bookings/{booking_id}/pay` | `passenger` (owner) | `200` confirmed booking | `401`; `403` not owner/role; `400` not `held`; `404` |
+| `PATCH /bookings/{booking_id}/status` | `operator`, `conductor` | `200` updated booking | `401`; `403`; `422` invalid status literal; `400` invalid move; `404` |
+| `POST /bookings/{booking_id}/cancel` | `passenger` (owner) | `200` `{"id", "status": "cancelled", "refund_inr"}` | `401`; `403` not owner/role; `400` not cancellable; `404` |
 | `GET /operator/summary` | `operator` | `200` revenue, status counts, busiest route | `401`; `403` other roles |
 | `POST /operator/release-stale-holds` | `operator` | `200` `{"released", "booking_ids"}` | `401`; `403` other roles |
 | `GET /routes/{route_id}/timetable` | anyone | `200` merged operator trip list | `404` unknown route; `422` missing `operator_a` or `operator_b` |

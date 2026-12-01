@@ -5,9 +5,9 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class RegisterRequest(BaseModel):
-    email: str = Field(min_length=1)
+    email: str = Field(min_length=1, max_length=255)
     password: str
-    full_name: str = Field(min_length=1)
+    full_name: str = Field(min_length=1, max_length=100)
 
     @field_validator("email")
     @classmethod

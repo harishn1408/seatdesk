@@ -1,13 +1,25 @@
 """SeatDesk FastAPI application covering Part B booking API and Part C search/timetable."""
+from collections.abc import Awaitable, Callable
 import logging
 import threading
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Any, TypeVar
 
-from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Query, Request, status as http_status
+from fastapi import (
+    BackgroundTasks,
+    Depends,
+    FastAPI,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+    status as http_status,
+)
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
 from advisories import ADVISORIES
@@ -50,9 +62,16 @@ logger = logging.getLogger("seatdesk")
 ACTIVE_SEAT_STATUSES = ("held", "confirmed", "boarded", "completed")
 # shortcut: process-local lock only, upgrade to a DB row lock for multi-worker deployments
 _BOOKING_LOCK = threading.Lock()
+_ModelT = TypeVar("_ModelT", bound=Any)
 
 
-def _get_by_id_or_404(db: Session, model, row_id: int, detail: str, options: tuple = ()):
+def _get_by_id_or_404(
+    db: Session,
+    model: type[_ModelT],
+    row_id: int,
+    detail: str,
+    options: tuple[Any, ...] = (),
+) -> _ModelT:
     """Fetch a row by positive 32-bit integer primary key or raise 404 before SQL execution."""
     if row_id < 1 or row_id > DB_INT_MAX:
         raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail=detail)
@@ -64,6 +83,8 @@ def _get_by_id_or_404(db: Session, model, row_id: int, detail: str, options: tup
     if row is None:
         raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail=detail)
     return row
+
+
 ALLOWED_STATUS_MOVES = {
     ("confirmed", "boarded"),
     ("boarded", "completed"),
@@ -80,7 +101,10 @@ app = FastAPI(title="SeatDesk API", version="1.0.0")
 
 
 @app.middleware("http")
-async def process_time_middleware(request: Request, call_next):
+async def process_time_middleware(
+    request: Request,
+    call_next: Callable[[Request], Awaitable[Response]],
+) -> Response:
     start = time.perf_counter()
     response = await call_next(request)
     elapsed = time.perf_counter() - start
@@ -200,7 +224,14 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)) -> TokenRe
         role="passenger",
     )
     db.add(user)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=http_status.HTTP_400_BAD_REQUEST,
+            detail="Email already registered",
+        ) from exc
     db.refresh(user)
     return TokenResponse(access_token=create_access_token(user.id, user.role))
 

@@ -19,7 +19,14 @@ os.environ.setdefault("JWT_SECRET", "seatdesk-dev-secret-key-at-least-32-chars")
 
 from fastapi.testclient import TestClient
 
-from algo import cosine_similarity
+from algo import (
+    cosine_similarity,
+    duplicate_bookings,
+    merge_sorted,
+    pairs_for_budget_hashed,
+    pairs_for_budget_nested,
+    second_highest_fare,
+)
 import db as db_module
 from load_seed import load
 import main
@@ -31,14 +38,14 @@ load()
 client = TestClient(main.app)
 
 
-def tearDownModule():
+def tearDownModule() -> None:
     db_module.engine.dispose()
     _TMP_DIR.cleanup()
 
 
 class TestSeatDesk(unittest.TestCase):
     @classmethod
-    def setUpClass(cls):
+    def setUpClass(cls) -> None:
         super().setUpClass()
         r = client.post("/auth/login", json={"email": "aarav@mail.test", "password": "SeatDesk@2026"})
         cls._token = r.json()["access_token"]
@@ -173,6 +180,85 @@ class TestSeatDesk(unittest.TestCase):
         ]
         for resp, expected_status in cases:
             self.assertEqual(resp.status_code, expected_status, resp.text)
+
+    def test_register_length_bounds_and_concurrent_duplicate(self):
+        long_email = client.post(
+            "/auth/register",
+            json={"email": "a" * 256, "password": "Password123", "full_name": "Valid Name"},
+        )
+        long_name = client.post(
+            "/auth/register",
+            json={"email": "valid.len@mail.test", "password": "Password123", "full_name": "b" * 101},
+        )
+        self.assertEqual(long_email.status_code, 422)
+        self.assertEqual(long_name.status_code, 422)
+
+        payload = {"email": "concurrent.reg@mail.test", "password": "Password123", "full_name": "Race User"}
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+            codes = [
+                f.result()
+                for f in [pool.submit(lambda: TestClient(main.app).post("/auth/register", json=payload).status_code) for _ in range(4)]
+            ]
+        self.assertEqual(sorted(codes), [201, 400, 400, 400])
+
+    def test_edge_cases_and_non_positive_ids(self):
+        headers = {"Authorization": "Bearer " + self._token}
+        past_trip = client.get("/trips/1")
+        self.assertEqual(past_trip.status_code, 200)
+        self.assertEqual(client.get("/trips/0").status_code, 404)
+        self.assertEqual(client.get("/trips/-1").status_code, 404)
+        self.assertEqual(client.post("/bookings", json={"trip_id": 0, "seats": 1}, headers=headers).status_code, 404)
+
+        adv_punct = client.get("/advisories/search?q=!!!")
+        self.assertEqual(adv_punct.status_code, 200)
+        self.assertEqual([(x["id"], x["score"]) for x in adv_punct.json()], [(1, 0.0), (2, 0.0), (3, 0.0)])
+        self.assertEqual(client.get("/advisories/search?q=  a  ").status_code, 422)
+        self.assertEqual(client.post("/ai/search", json={"query": "   "}).status_code, 502)
+
+        blank_login = client.post("/auth/login", json={"email": "   ", "password": "x"})
+        self.assertEqual(blank_login.status_code, 401)
+        self.assertEqual(blank_login.json()["detail"], "Wrong email or password")
+
+        bad_sub = jwt.encode(
+            {"sub": "true", "role": "passenger", "exp": datetime.now(timezone.utc) + timedelta(minutes=5)},
+            security.JWT_SECRET,
+            algorithm=security.JWT_ALGORITHM,
+        )
+        self.assertEqual(client.get("/auth/me", headers={"Authorization": f"Bearer {bad_sub}"}).status_code, 401)
+
+    def test_algo_reference_checkpoints(self):
+        self.assertEqual(merge_sorted([360, 540, 1320], [375, 540, 900]), [360, 375, 540, 540, 900, 1320])
+        self.assertEqual(merge_sorted([], [5]), [5])
+        self.assertEqual(
+            merge_sorted([(1, "a"), (2, "a")], [(1, "b"), (2, "b")], key=lambda t: t[0]),
+            [(1, "a"), (1, "b"), (2, "a"), (2, "b")],
+        )
+        self.assertEqual(second_highest_fare([920, 700, 920, 690, 700]), 700)
+        self.assertIsNone(second_highest_fare([500, 500]))
+        self.assertIsNone(second_highest_fare([]))
+        self.assertEqual(
+            duplicate_bookings(
+                [
+                    {"passenger_id": 1, "trip_id": 2},
+                    {"passenger_id": 1, "trip_id": 2},
+                    {"passenger_id": 1, "trip_id": 2},
+                    {"passenger_id": 3, "trip_id": 2},
+                ]
+            ),
+            [(1, 2)],
+        )
+        sample = [300, 700, 500, 500]
+        p_nested, cmp_count = pairs_for_budget_nested(sample, 1000)
+        p_hashed, lookup_count = pairs_for_budget_hashed(sample, 1000)
+        self.assertEqual(p_nested, [(0, 1), (2, 3)])
+        self.assertEqual(p_hashed, p_nested)
+        self.assertEqual(cmp_count, 6)
+        self.assertEqual(lookup_count, 4)
+        self.assertAlmostEqual(cosine_similarity([1, 0], [1, 0]), 1.0, places=9)
+        self.assertAlmostEqual(cosine_similarity([1, 0], [0, 1]), 0.0, places=9)
+        self.assertAlmostEqual(cosine_similarity([0, 0], [1, 1]), 0.0, places=9)
+        self.assertAlmostEqual(cosine_similarity([1, 2, 3], [2, 4, 6]), 1.0, places=9)
+        self.assertAlmostEqual(cosine_similarity([1, 1, 0], [1, 0, 1]), 0.5, places=9)
 
 
 if __name__ == "__main__":

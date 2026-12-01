@@ -1,6 +1,7 @@
 """Database engine, session factory, and declarative base for SeatDesk."""
 import os
 from collections.abc import Generator
+from typing import Any
 
 from dotenv import load_dotenv
 from sqlalchemy import create_engine, event
@@ -20,7 +21,7 @@ engine = create_engine(
 
 if IS_SQLITE:
     @event.listens_for(engine, "connect")
-    def _set_sqlite_pragma(dbapi_connection, _connection_record) -> None:
+    def _set_sqlite_pragma(dbapi_connection: Any, _connection_record: Any) -> None:
         cursor = dbapi_connection.cursor()
         cursor.execute("PRAGMA foreign_keys=ON")
         cursor.close()

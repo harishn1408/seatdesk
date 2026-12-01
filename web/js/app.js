@@ -162,8 +162,15 @@ searchForm.addEventListener("submit", event => {
 
 loginForm.addEventListener("submit", event => {
   event.preventDefault();
+  const submitBtn = loginForm.querySelector('button[type="submit"]');
+  if (submitBtn && submitBtn.disabled) {
+    return;
+  }
   const email = emailInput.value.trim();
   const password = passwordInput.value;
+  if (submitBtn) {
+    submitBtn.disabled = true;
+  }
 
   loginRequest(email, password)
     .then(result => {
@@ -179,6 +186,11 @@ loginForm.addEventListener("submit", event => {
     })
     .catch(() => {
       setMessage("Could not reach SeatDesk");
+    })
+    .finally(() => {
+      if (submitBtn) {
+        submitBtn.disabled = false;
+      }
     });
 });
 
@@ -201,6 +213,9 @@ tripListEl.addEventListener("click", event => {
   }
 
   const btn = event.target;
+  if (btn.disabled) {
+    return;
+  }
   const tripId = Number(btn.getAttribute("data-trip-id"));
   btn.disabled = true;
   createBookingRequest(tripId, token)

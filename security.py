@@ -1,4 +1,5 @@
 """Password hashing, JWT issuance/verification, and role dependencies."""
+from collections.abc import Callable
 import os
 from datetime import datetime, timedelta, timezone
 
@@ -72,7 +73,7 @@ def get_current_user(
     return user
 
 
-def require_roles(*roles: str):
+def require_roles(*roles: str) -> Callable[[User], User]:
     """Build a FastAPI dependency enforcing that the user has one of `roles`."""
     def _role_guard(current_user: User = Depends(get_current_user)) -> User:
         if current_user.role not in roles:

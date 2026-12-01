@@ -1,10 +1,18 @@
 """Algorithms toolkit and cosine similarity using only the Python standard library."""
+from collections.abc import Callable, Iterable, Mapping, Sequence
 import math
+from typing import Any, TypeVar
+
+T = TypeVar("T")
 
 
-def merge_sorted(a, b, key=lambda x: x):
+def merge_sorted(
+    a: Sequence[T],
+    b: Sequence[T],
+    key: Callable[[T], Any] = lambda x: x,
+) -> list[T]:
     """Merge two sorted lists in O(n + m) time; ties pick from `a` first."""
-    merged = []
+    merged: list[T] = []
     i = 0
     j = 0
     len_a = len(a)
@@ -23,10 +31,10 @@ def merge_sorted(a, b, key=lambda x: x):
     return merged
 
 
-def second_highest_fare(fares):
+def second_highest_fare(fares: Iterable[int | float]) -> int | float | None:
     """Return the second-largest distinct value in `fares` in one O(n) pass, or None."""
-    first = None
-    second = None
+    first: int | float | None = None
+    second: int | float | None = None
     for fare in fares:
         if first is None or fare > first:
             if first is not None and fare != first:
@@ -37,7 +45,7 @@ def second_highest_fare(fares):
     return second
 
 
-def duplicate_bookings(bookings):
+def duplicate_bookings(bookings: Iterable[Mapping[str, Any]]) -> list[tuple[int, int]]:
     """Return sorted (passenger_id, trip_id) pairs that occur more than once."""
     counts: dict[tuple[int, int], int] = {}
     for booking in bookings:
@@ -46,9 +54,12 @@ def duplicate_bookings(bookings):
     return sorted(pair for pair, count in counts.items() if count > 1)
 
 
-def pairs_for_budget_nested(fares, budget):
+def pairs_for_budget_nested(
+    fares: Sequence[int | float],
+    budget: int | float,
+) -> tuple[list[tuple[int, int]], int]:
     """Return all (i, j) pairs with i < j summing to `budget` and comparison count."""
-    pairs = []
+    pairs: list[tuple[int, int]] = []
     comparisons = 0
     n = len(fares)
     for i in range(n):
@@ -59,10 +70,13 @@ def pairs_for_budget_nested(fares, budget):
     return pairs, comparisons
 
 
-def pairs_for_budget_hashed(fares, budget):
+def pairs_for_budget_hashed(
+    fares: Sequence[int | float],
+    budget: int | float,
+) -> tuple[list[tuple[int, int]], int]:
     """Return all (i, j) pairs with i < j summing to `budget` and dict lookup count."""
-    seen: dict[int, list[int]] = {}
-    pairs = []
+    seen: dict[int | float, list[int]] = {}
+    pairs: list[tuple[int, int]] = []
     lookups = 0
     for j, fare in enumerate(fares):
         lookups += 1
@@ -75,7 +89,7 @@ def pairs_for_budget_hashed(fares, budget):
     return pairs, lookups
 
 
-def cosine_similarity(a, b):
+def cosine_similarity(a: Sequence[int | float], b: Sequence[int | float]) -> float:
     """Return hand-written cosine similarity between vectors `a` and `b`."""
     if len(a) != len(b):
         raise ValueError("Vectors must have the same length")
