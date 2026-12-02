@@ -418,6 +418,9 @@ class TestSeatDesk(unittest.TestCase):
         self.assertIn("repeat(auto-fit, minmax(220px, 1fr))", css_text)
         self.assertIn("#047857", css_text)
         self.assertNotIn("#059669", css_text)
+        eyebrow_block = css_text.split(".studio-eyebrow {", 1)[1].split("}", 1)[0]
+        self.assertIn("#047857", eyebrow_block)
+        self.assertNotIn("#10b981", eyebrow_block)
 
         api_js = (web_dir / "js" / "api.js").read_text(encoding="utf-8")
         app_js = (web_dir / "js" / "app.js").read_text(encoding="utf-8")
@@ -446,6 +449,8 @@ class TestSeatDesk(unittest.TestCase):
         self.assertLess(fare_return_idx, trip_fetch_idx)
         self.assertIn("++tripSearchSeq", load_trips_fn)
         self.assertEqual(load_trips_fn.count("requestSeq !== tripSearchSeq"), 2)
+        pager_handler = app_js.split("tripPaginationEl.addEventListener", 1)[1].split("function setAuthMode", 1)[0]
+        self.assertIn('tripListEl.hasAttribute("aria-busy")', pager_handler)
 
 
 class TestSeatDeskCheckpoints(unittest.TestCase):

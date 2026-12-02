@@ -244,7 +244,7 @@ searchForm.addEventListener("submit", event => {
 
 if (tripPaginationEl) {
   tripPaginationEl.addEventListener("click", event => {
-    if (!(event.target instanceof Element)) {
+    if (!(event.target instanceof Element) || tripListEl.hasAttribute("aria-busy")) {
       return;
     }
     const btn = event.target.closest("button[data-trip-page]");
