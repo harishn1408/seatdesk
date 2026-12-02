@@ -2,7 +2,9 @@
 import concurrent.futures
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
+from html.parser import HTMLParser
 import os
+import re
 import sqlite3
 import subprocess
 import sys
@@ -279,6 +281,64 @@ class TestSeatDesk(unittest.TestCase):
         self.assertAlmostEqual(cosine_similarity([0, 0], [1, 1]), 0.0, places=9)
         self.assertAlmostEqual(cosine_similarity([1, 2, 3], [2, 4, 6]), 1.0, places=9)
         self.assertAlmostEqual(cosine_similarity([1, 1, 0], [1, 0, 1]), 0.5, places=9)
+
+    def test_frontend_part_d_contract(self):
+        class _IndexInspector(HTMLParser):
+            def __init__(self) -> None:
+                super().__init__()
+                self.ids: set[str] = set()
+                self.stylesheets: list[str] = []
+                self.scripts: list[str] = []
+                self.inline_attrs: list[tuple[str, str]] = []
+
+            def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+                attr_map = {k.lower(): (v or "") for k, v in attrs}
+                for key in attr_map:
+                    if key == "style" or key.startswith("on"):
+                        self.inline_attrs.append((tag, key))
+                if attr_map.get("id"):
+                    self.ids.add(attr_map["id"])
+                if tag == "link" and attr_map.get("rel") == "stylesheet":
+                    self.stylesheets.append(attr_map.get("href", ""))
+                if tag == "script" and "src" in attr_map:
+                    self.scripts.append(attr_map["src"])
+
+        web_dir = ROOT_DIR / "web"
+        parser = _IndexInspector()
+        parser.feed((web_dir / "index.html").read_text(encoding="utf-8"))
+
+        required_ids = {
+            "login-form",
+            "email",
+            "password",
+            "search-form",
+            "origin",
+            "destination",
+            "max-fare",
+            "message",
+            "trip-list",
+        }
+        self.assertTrue(required_ids.issubset(parser.ids), required_ids - parser.ids)
+        self.assertEqual(parser.inline_attrs, [])
+        self.assertIn("css/style.css", parser.stylesheets)
+        self.assertEqual(parser.scripts, ["js/api.js", "js/app.js"])
+
+        css_text = (web_dir / "css" / "style.css").read_text(encoding="utf-8")
+        self.assertIn("display: flex;", css_text)
+        self.assertIn("justify-content: space-between;", css_text)
+        self.assertIn("display: grid;", css_text)
+        self.assertIn("repeat(auto-fit, minmax(220px, 1fr))", css_text)
+
+        api_js = (web_dir / "js" / "api.js").read_text(encoding="utf-8")
+        app_js = (web_dir / "js" / "app.js").read_text(encoding="utf-8")
+        combined_js = f"{api_js}\n{app_js}"
+        self.assertNotIn("innerHTML", combined_js)
+        self.assertIn("http://127.0.0.1:8000", api_js)
+        self.assertIn("encodeURIComponent", combined_js)
+        self.assertIn("seatdesk_token", app_js)
+        self.assertEqual(len(re.findall(r'\btripListEl\.addEventListener\(\s*"click"', app_js)), 1)
+        for dom_api in ("document.createElement", "appendChild", "textContent", "data-trip-id", "book-btn"):
+            self.assertIn(dom_api, app_js)
 
 
 class TestSeatDeskCheckpoints(unittest.TestCase):
