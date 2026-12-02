@@ -4,6 +4,7 @@ const loginForm = document.getElementById("login-form");
 const emailInput = document.getElementById("email");
 const passwordInput = document.getElementById("password");
 const logoutBtn = document.getElementById("logout-btn");
+const sessionStatusEl = document.getElementById("session-status");
 
 const searchForm = document.getElementById("search-form");
 const originInput = document.getElementById("origin");
@@ -35,8 +36,25 @@ const timetableResultsEl = document.getElementById("timetable-results");
 const loadDeskBtn = document.getElementById("load-desk-btn");
 const deskContentEl = document.getElementById("desk-content");
 
+const DESK_BOOKINGS_LIMIT = 20;
+
 let lastTripQuery = { origin: "", destination: "", maxFare: "" };
 let lastAiQuery = "";
+let deskBookingsPage = 1;
+
+function updateSessionIndicator(text) {
+  if (sessionStatusEl) {
+    sessionStatusEl.textContent = text;
+  }
+}
+
+function clearStoredSession() {
+  localStorage.removeItem(TOKEN_KEY);
+  deskBookingsPage = 1;
+  deskContentEl.replaceChildren();
+  setStudioMessage("");
+  updateSessionIndicator("Not signed in");
+}
 
 function setMessage(text) {
   messageEl.textContent = text;
@@ -121,7 +139,7 @@ function loadTrips(updateMessage) {
     origin = originInput.value.trim();
     destination = destinationInput.value.trim();
     maxFare = maxFareInput.value.trim();
-    if (maxFare !== "" && !/^0*[1-9]\d*$/.test(maxFare)) {
+    if (maxFare !== "" && (!/^\d+$/.test(maxFare) || Number(maxFare) <= 0)) {
       setMessage("Max fare must be a positive whole number");
       return;
     }
@@ -130,21 +148,24 @@ function loadTrips(updateMessage) {
 
   tripListEl.setAttribute("aria-busy", "true");
   fetch(buildTripsUrl(origin, destination, maxFare))
-    .then(res => res.json())
-    .then(data => {
+    .then(res =>
+      res.text().then(raw => ({
+        ok: res.ok,
+        status: res.status,
+        data: parseResponsePayload(raw),
+      }))
+    )
+    .then(result => {
       tripListEl.removeAttribute("aria-busy");
-      if (!Array.isArray(data.items)) {
+      if (!result.ok || !Array.isArray(result.data.items)) {
         if (updateMessage) {
-          const detail = extractDetail(data, "");
-          if (detail) {
-            setMessage(detail);
-          }
+          setMessage(extractDetail(result.data, `Request failed (HTTP ${result.status})`));
         }
         return;
       }
-      renderTrips(data.items);
+      renderTrips(result.data.items);
       if (updateMessage) {
-        setMessage(`${data.total} trips found`);
+        setMessage(`${result.data.total} trips found`);
       }
     })
     .catch(() => {
@@ -168,6 +189,7 @@ loginForm.addEventListener("submit", event => {
   }
   const email = emailInput.value.trim();
   const password = passwordInput.value;
+  clearStoredSession();
   if (submitBtn) {
     submitBtn.disabled = true;
   }
@@ -176,12 +198,11 @@ loginForm.addEventListener("submit", event => {
     .then(result => {
       if (result.status === 200 && result.data.access_token) {
         localStorage.setItem(TOKEN_KEY, result.data.access_token);
+        updateSessionIndicator(`Signed in: ${email}`);
         setMessage(`Logged in as ${email}`);
       } else {
-        const detail = extractDetail(result.data, "");
-        if (detail) {
-          setMessage(detail);
-        }
+        const detail = extractDetail(result.data, "Login failed");
+        setMessage(detail);
       }
     })
     .catch(() => {
@@ -195,10 +216,8 @@ loginForm.addEventListener("submit", event => {
 });
 
 logoutBtn.addEventListener("click", () => {
-  localStorage.removeItem(TOKEN_KEY);
+  clearStoredSession();
   setMessage("Signed out");
-  setStudioMessage("");
-  deskContentEl.replaceChildren();
 });
 
 tripListEl.addEventListener("click", event => {
@@ -522,6 +541,48 @@ function buildBookingRows(bookings, role) {
   return list;
 }
 
+function renderPaginatedBookings(bData, role, page) {
+  const total = Number(bData.total) || 0;
+  const limit = Number(bData.limit) || DESK_BOOKINGS_LIMIT;
+  const totalPages = Math.max(1, Math.ceil(total / limit));
+  const items = Array.isArray(bData.items) ? bData.items : [];
+  const start = total === 0 || items.length === 0 ? 0 : (page - 1) * limit + 1;
+  const end = total === 0 || items.length === 0 ? 0 : start + items.length - 1;
+
+  const summary = document.createElement("p");
+  summary.className = "studio-hint";
+  summary.textContent =
+    total === 0
+      ? "No bookings found."
+      : `Showing bookings ${start}-${end} of ${total} (page ${page} of ${totalPages})`;
+  deskContentEl.appendChild(summary);
+
+  deskContentEl.appendChild(buildBookingRows(items, role));
+
+  if (totalPages > 1) {
+    const pager = document.createElement("div");
+    pager.className = "desk-actions";
+
+    const prevBtn = document.createElement("button");
+    prevBtn.type = "button";
+    prevBtn.className = "secondary-btn";
+    prevBtn.setAttribute("data-desk-page", String(page - 1));
+    prevBtn.textContent = "Previous Page";
+    prevBtn.disabled = page <= 1;
+
+    const nextBtn = document.createElement("button");
+    nextBtn.type = "button";
+    nextBtn.className = "secondary-btn";
+    nextBtn.setAttribute("data-desk-page", String(page + 1));
+    nextBtn.textContent = "Next Page";
+    nextBtn.disabled = page >= totalPages;
+
+    pager.appendChild(prevBtn);
+    pager.appendChild(nextBtn);
+    deskContentEl.appendChild(pager);
+  }
+}
+
 function loadRoleDesk(showMessage = true) {
   const token = localStorage.getItem(TOKEN_KEY);
   deskContentEl.replaceChildren();
@@ -545,20 +606,21 @@ function loadRoleDesk(showMessage = true) {
         return;
       }
       const user = meRes.data;
+      updateSessionIndicator(`Signed in: ${user.email} (${user.role})`);
       const banner = document.createElement("p");
       banner.className = "status-pill";
       banner.textContent = `${user.full_name} (${user.role}) · ${user.email}`;
       deskContentEl.appendChild(banner);
 
       if (user.role === "passenger") {
-        return fetchBookings(token).then(bRes => {
+        return fetchBookings(token, deskBookingsPage, DESK_BOOKINGS_LIMIT).then(bRes => {
           if (bRes.status !== 200 || !Array.isArray(bRes.data.items)) {
             if (showMessage) {
               showStudioDetail(bRes.data, "Could not load bookings");
             }
             return;
           }
-          deskContentEl.appendChild(buildBookingRows(bRes.data.items, user.role));
+          renderPaginatedBookings(bRes.data, user.role, deskBookingsPage);
           if (showMessage) {
             setStudioMessage(`Loaded ${bRes.data.total} booking(s) for ${user.email}`);
           }
@@ -595,7 +657,10 @@ function loadRoleDesk(showMessage = true) {
           setStudioMessage(`Conductor boarding desk ready for ${user.full_name}`);
         }
       } else if (user.role === "operator") {
-        return Promise.all([fetchOperatorSummary(token), fetchBookings(token)]).then(([sumRes, bRes]) => {
+        return Promise.all([
+          fetchOperatorSummary(token),
+          fetchBookings(token, deskBookingsPage, DESK_BOOKINGS_LIMIT),
+        ]).then(([sumRes, bRes]) => {
           if (sumRes.status === 200) {
             const s = sumRes.data;
             const kpis = document.createElement("div");
@@ -632,7 +697,7 @@ function loadRoleDesk(showMessage = true) {
             deskContentEl.appendChild(actions);
           }
           if (bRes.status === 200 && Array.isArray(bRes.data.items)) {
-            deskContentEl.appendChild(buildBookingRows(bRes.data.items, user.role));
+            renderPaginatedBookings(bRes.data, user.role, deskBookingsPage);
           }
           if (showMessage) {
             if (sumRes.status !== 200) {
@@ -649,7 +714,10 @@ function loadRoleDesk(showMessage = true) {
     .catch(reportStudioOffline);
 }
 
-loadDeskBtn.addEventListener("click", () => loadRoleDesk(true));
+loadDeskBtn.addEventListener("click", () => {
+  deskBookingsPage = 1;
+  loadRoleDesk(true);
+});
 
 function runDeskRequest(btn, makeRequest, onSuccess, fallback) {
   if (btn.disabled) {
@@ -681,6 +749,16 @@ deskContentEl.addEventListener("click", event => {
   const token = localStorage.getItem(TOKEN_KEY);
   if (!token) {
     setStudioMessage("Please log in first");
+    return;
+  }
+
+  const targetPage = btn.getAttribute("data-desk-page");
+  if (targetPage) {
+    const parsedPage = Number(targetPage);
+    if (Number.isInteger(parsedPage) && parsedPage >= 1) {
+      deskBookingsPage = parsedPage;
+      loadRoleDesk(false);
+    }
     return;
   }
 
@@ -755,6 +833,26 @@ deskContentEl.addEventListener("click", event => {
   }
 });
 
+function syncSessionStatusOnLoad() {
+  const token = localStorage.getItem(TOKEN_KEY);
+  if (!token) {
+    updateSessionIndicator("Not signed in");
+    return;
+  }
+  fetchMe(token)
+    .then(res => {
+      if (res.status === 200 && res.data && res.data.email) {
+        updateSessionIndicator(`Signed in: ${res.data.email} (${res.data.role})`);
+      } else {
+        clearStoredSession();
+      }
+    })
+    .catch(() => {
+      updateSessionIndicator("Session stored");
+    });
+}
+
 document.addEventListener("DOMContentLoaded", () => {
+  syncSessionStatusOnLoad();
   loadTrips(true);
 });

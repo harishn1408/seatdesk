@@ -373,13 +373,16 @@ class TestSeatDeskCheckpoints(unittest.TestCase):
         fake_types = types.SimpleNamespace(GenerateContentConfig=lambda **_kwargs: object())
         fake_genai = types.SimpleNamespace(Client=_FakeClient, types=fake_types)
         fake_google = types.SimpleNamespace(genai=fake_genai)
-        with patch.dict(os.environ, {"LLM_MODE": "gemini", "GEMINI_API_KEY": "test-key"}), patch.dict(
-            sys.modules,
-            {"google": fake_google, "google.genai": fake_genai, "google.genai.types": fake_types},
-        ):
-            resp = client.post("/ai/search", json={"query": "Pune to Goa"})
+        with self.assertLogs("seatdesk", level="ERROR") as gem_logs:
+            with patch.dict(os.environ, {"LLM_MODE": "gemini", "GEMINI_API_KEY": "test-key"}), patch.dict(
+                sys.modules,
+                {"google": fake_google, "google.genai": fake_genai, "google.genai.types": fake_types},
+            ):
+                resp = client.post("/ai/search", json={"query": "Pune to Goa"})
         self.assertEqual(resp.status_code, 502)
-        self.assertIn("Gemini request failed", resp.json()["detail"])
+        self.assertEqual(resp.json()["detail"], "AI search provider request failed")
+        self.assertNotIn("simulated Gemini outage", resp.text)
+        self.assertTrue(any("simulated Gemini outage" in msg for msg in gem_logs.output))
 
     def test_multiprocess_booking_capacity_and_pg_locks(self):
         from sqlalchemy.dialects import postgresql
@@ -515,13 +518,30 @@ class TestSeatDeskCheckpoints(unittest.TestCase):
             self.assertEqual(counts["confirmed"] + counts["held"], base_confirmed + base_held + 4)
 
     def test_unhandled_error_timing_log_and_large_sqlite_fare_filter(self):
+        with self.assertLogs("seatdesk", level="INFO") as opt_logs:
+            preflight_ok = client.options(
+                "/bookings",
+                headers={"Origin": "http://localhost:5500", "Access-Control-Request-Method": "POST"},
+            )
+            preflight_bad = client.options(
+                "/bookings",
+                headers={"Origin": "http://evil.test", "Access-Control-Request-Method": "POST"},
+            )
+        self.assertEqual(preflight_ok.status_code, 200)
+        self.assertEqual(preflight_bad.status_code, 400)
+        self.assertIn("x-process-time", preflight_ok.headers)
+        self.assertIn("x-process-time", preflight_bad.headers)
+        self.assertEqual(len(opt_logs.records), 2)
+
         with self.assertLogs("seatdesk", level="INFO") as logs:
             with patch.object(main, "_search_future_trips", side_effect=RuntimeError("boom")):
                 err_resp = client.get("/trips", headers={"Origin": "http://localhost:5500"})
         self.assertEqual(err_resp.status_code, 500)
+        self.assertEqual(err_resp.json(), {"detail": "Internal server error"})
         self.assertIn("x-process-time", err_resp.headers)
         self.assertEqual(err_resp.headers.get("access-control-allow-origin"), "http://localhost:5500")
-        self.assertTrue(any("GET /trips -> 500" in line for line in logs.output), logs.output)
+        self.assertEqual(len(logs.records), 1)
+        self.assertIn("GET /trips -> 500", logs.records[0].getMessage())
 
         lz_resp = client.get("/trips", params={"origin": "Pune", "destination": "Goa", "max_fare": "0800"})
         self.assertEqual(lz_resp.status_code, 200)
@@ -544,6 +564,66 @@ class TestSeatDeskCheckpoints(unittest.TestCase):
         ids = {item["id"] for item in filtered.json()["items"]}
         self.assertIn(901, ids)
         self.assertNotIn(902, ids)
+
+    def test_reports_timetable_summary_ai_validation_and_hardening(self):
+        same_op = client.get(
+            "/routes/1/timetable",
+            params={"operator_a": "Highway Kings", "operator_b": "Highway Kings"},
+        )
+        self.assertEqual(same_op.status_code, 200)
+        self.assertEqual([item["trip_id"] for item in same_op.json()], [2, 4])
+
+        for bad_json in (
+            '{"origin": "   ", "destination": "Goa", "max_fare_inr": 800, "bus_type": null}',
+            '{"origin": "Pune", "destination": "Goa", "max_fare_inr": -50, "bus_type": null}',
+        ):
+            with patch("llm_client.mock_parse_trip_request", return_value=bad_json):
+                bad_ai = client.post("/ai/search", json={"query": "Pune to Goa"})
+            self.assertEqual(bad_ai.status_code, 502)
+
+        with patch(
+            "llm_client.mock_parse_trip_request",
+            return_value='{"origin": " Pune ", "destination": "Goa", "max_fare_inr": 800, "bus_type": null}',
+        ):
+            padded_ai = client.post("/ai/search", json={"query": "Pune to Goa under 800"})
+        self.assertEqual(padded_ai.status_code, 200)
+        self.assertEqual(padded_ai.json()["parsed"]["origin"], "Pune")
+
+        with patch.dict(os.environ, {"SEATDESK_ENV": "production", "JWT_SECRET": ""}, clear=False):
+            with self.assertRaises(RuntimeError):
+                security._resolve_jwt_secret()
+        with patch.dict(os.environ, {"DATABASE_URL": "postgresql://user:pass@host/db", "JWT_SECRET": ""}, clear=False):
+            with self.assertRaises(RuntimeError):
+                security._resolve_jwt_secret()
+        with patch.dict(os.environ, {"SEATDESK_ENV": "production", "JWT_SECRET": "prod-private-secret-value"}, clear=False):
+            self.assertEqual(security._resolve_jwt_secret(), "prod-private-secret-value")
+
+        db_path = Path(_TMP_DIR.name) / "test_seatdesk.db"
+        r1_sql = (ROOT_DIR / "sql" / "reports.sql").read_text(encoding="utf-8").split(";")[0].strip()
+        with closing(sqlite3.connect(db_path)) as con:
+            con.execute("PRAGMA foreign_keys=ON")
+            for bad_sql in (
+                "INSERT INTO routes (origin, destination, distance_km) VALUES ('A', 'B', 0)",
+                "INSERT INTO trips (route_id, operator, departure_at, bus_type, fare_inr, total_seats) VALUES (1, 'X', '2026-12-03 10:00:00', 'AC Seater', 0, 30)",
+                "INSERT INTO trips (route_id, operator, departure_at, bus_type, fare_inr, total_seats) VALUES (1, 'X', '2026-12-03 10:00:00', 'AC Seater', 500, 0)",
+                "INSERT INTO ledger (booking_id, entry_type, amount_inr) VALUES (1, 'charge', -1)",
+            ):
+                with self.assertRaises(sqlite3.IntegrityError):
+                    con.execute(bad_sql)
+            con.execute("UPDATE bookings SET status = 'cancelled' WHERE trip_id IN (SELECT id FROM trips WHERE route_id = 10)")
+            con.commit()
+            r1_rows = {(row[0], row[1]): (row[2], row[3], row[4]) for row in con.execute(r1_sql).fetchall()}
+        self.assertEqual(len(r1_rows), 10)
+        self.assertEqual(r1_rows[("Hyderabad", "Pune")], (0, 0, 0))
+
+        with closing(sqlite3.connect(db_path)) as con:
+            con.execute("UPDATE bookings SET status = 'cancelled'")
+            con.commit()
+        ops_headers = self._login_headers("ops.manager@seatdesk.test")
+        empty_sum = client.get("/operator/summary", headers=ops_headers)
+        self.assertEqual(empty_sum.status_code, 200)
+        self.assertEqual(empty_sum.json()["busiest_route"], "Bengaluru to Chennai")
+        self.assertEqual(empty_sum.json()["busiest_route_seats"], 0)
 
 
 if __name__ == "__main__":

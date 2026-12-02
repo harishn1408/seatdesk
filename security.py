@@ -16,8 +16,26 @@ from models import User
 
 load_dotenv()
 
-# shortcut: dev fallback supports unconfigured local demo; set a private JWT_SECRET before public deployment
-JWT_SECRET = os.getenv("JWT_SECRET") or "seatdesk-dev-secret-key-at-least-32-chars"
+_DEV_FALLBACK_JWT_SECRET = "seatdesk-dev-secret-key-at-least-32-chars"
+_LOCAL_ENVS = {"", "dev", "development", "local", "test"}
+
+
+def _resolve_jwt_secret() -> str:
+    env_name = (
+        os.getenv("SEATDESK_ENV") or os.getenv("APP_ENV") or os.getenv("ENVIRONMENT") or ""
+    ).strip().lower()
+    db_url = (os.getenv("DATABASE_URL") or "sqlite:///./seatdesk.db").strip().lower()
+    is_local_demo = env_name in _LOCAL_ENVS and db_url.startswith("sqlite")
+    configured = (os.getenv("JWT_SECRET") or "").strip()
+    if configured and (is_local_demo or configured != _DEV_FALLBACK_JWT_SECRET):
+        return configured
+    if is_local_demo:
+        # shortcut: allow dev fallback only for local SQLite demo/tests across workers
+        return _DEV_FALLBACK_JWT_SECRET
+    raise RuntimeError("JWT_SECRET must be set to a private secret outside local SQLite development")
+
+
+JWT_SECRET = _resolve_jwt_secret()
 JWT_EXPIRE_MINUTES = int(os.getenv("JWT_EXPIRE_MINUTES") or "60")
 JWT_ALGORITHM = "HS256"
 

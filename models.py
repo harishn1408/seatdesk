@@ -22,6 +22,9 @@ class User(Base):
 
 class Route(Base):
     __tablename__ = "routes"
+    __table_args__ = (
+        CheckConstraint("distance_km > 0", name="ck_routes_distance_positive"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     origin: Mapped[str] = mapped_column(String(50), nullable=False)
@@ -31,6 +34,10 @@ class Route(Base):
 
 class Trip(Base):
     __tablename__ = "trips"
+    __table_args__ = (
+        CheckConstraint("fare_inr > 0", name="ck_trips_fare_positive"),
+        CheckConstraint("total_seats > 0", name="ck_trips_total_seats_positive"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     route_id: Mapped[int] = mapped_column(ForeignKey("routes.id"), nullable=False, index=True)
@@ -71,6 +78,7 @@ class LedgerEntry(Base):
     __tablename__ = "ledger"
     __table_args__ = (
         CheckConstraint("entry_type IN ('charge', 'refund')", name="ck_ledger_entry_type"),
+        CheckConstraint("amount_inr >= 0", name="ck_ledger_amount_non_negative"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)

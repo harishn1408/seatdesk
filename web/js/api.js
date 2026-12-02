@@ -74,8 +74,15 @@ function fetchMe(token) {
   return requestJsonWithStatus("/auth/me", "GET", null, token);
 }
 
-function fetchBookings(token) {
-  return requestJsonWithStatus("/bookings?limit=20", "GET", null, token);
+function fetchBookings(token, page, limit) {
+  const safePage = page || 1;
+  const safeLimit = limit || 20;
+  return requestJsonWithStatus(
+    `/bookings?page=${encodeURIComponent(safePage)}&limit=${encodeURIComponent(safeLimit)}`,
+    "GET",
+    null,
+    token
+  );
 }
 
 function payBookingRequest(bookingId, token) {

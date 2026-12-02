@@ -1,4 +1,5 @@
 """LLM query extraction client (offline mock default, optional Gemini mode)."""
+import logging
 import os
 
 from dotenv import load_dotenv
@@ -8,6 +9,7 @@ from mock_llm import mock_parse_trip_request
 from schemas import TripQuery
 
 load_dotenv()
+logger = logging.getLogger("seatdesk")
 
 
 class LLMParseError(Exception):
@@ -54,7 +56,8 @@ def extract_trip_query(text: str) -> TripQuery:
                 ),
             )
         except Exception as exc:
-            raise LLMParseError(f"Gemini request failed: {exc}") from exc
+            logger.exception("Gemini trip query extraction failed")
+            raise LLMParseError("AI search provider request failed") from exc
         return _validate_trip_query_json(getattr(response, "text", None) or "", "Gemini")
 
     raise LLMParseError(f"Unsupported LLM_MODE: {mode}")

@@ -130,7 +130,8 @@ body {
 }
 
 @media (max-width: 820px) {
-  .desk-hero {
+  .desk-hero,
+  .studio-split {
     grid-template-columns: 1fr;
   }
 }
@@ -516,6 +517,7 @@ body {
   display: flex;
   gap: 0.45rem;
   flex-wrap: wrap;
+  max-width: 100%;
   background-color: rgba(0, 0, 0, 0.05);
   padding: 0.3rem;
   border-radius: 9999px;
@@ -553,11 +555,12 @@ body {
 
 .studio-split {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
   gap: 1.2rem;
 }
 
 .studio-card {
+  min-width: 0;
   background-color: var(--surface);
   border: 1px solid var(--hairline);
   border-radius: 20px;
@@ -584,6 +587,7 @@ body {
 }
 
 .inline-action-form input {
+  min-width: 0;
   flex: 1 1 200px;
 }
 
@@ -888,10 +892,6 @@ button,
 
   .studio-tabs::-webkit-scrollbar {
     display: none;
-  }
-
-  .desk-hero {
-    grid-template-columns: 1fr;
   }
 
   .hero-banner {

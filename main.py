@@ -19,8 +19,8 @@ from fastapi import (
     status as http_status,
 )
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import PlainTextResponse
-from sqlalchemy import case, func, select
+from fastapi.responses import JSONResponse
+from sqlalchemy import and_, case, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
@@ -139,26 +139,42 @@ _ADVISORY_VECTORS = [
 app = FastAPI(title="SeatDesk API", version="1.0.0")
 
 
-@app.middleware("http")
-async def process_time_middleware(
-    request: Request,
-    call_next: Callable[[Request], Awaitable[Response]],
-) -> Response:
-    start = time.perf_counter()
-    response: Response | None = None
-    try:
-        response = await call_next(request)
-    except Exception:
-        logger.exception("Unhandled error during %s %s", request.method, request.url.path)
-        response = PlainTextResponse("Internal Server Error", status_code=500)
-    finally:
-        elapsed = time.perf_counter() - start
-        status_code = response.status_code if response is not None else 500
-        if response is not None:
-            response.headers["X-Process-Time"] = f"{elapsed:.6f}"
-        logger.info("%s %s -> %s (%.6fs)", request.method, request.url.path, status_code, elapsed)
-    return response
+class _InnerExceptionMiddleware:
+    """Turn unhandled route errors into JSON 500s inside CORSMiddleware so CORS headers remain intact."""
 
+    def __init__(self, asgi_app: Callable[..., Awaitable[None]]) -> None:
+        self.app = asgi_app
+
+    async def __call__(
+        self,
+        scope: dict[str, Any],
+        receive: Callable[..., Awaitable[dict[str, Any]]],
+        send: Callable[..., Awaitable[None]],
+    ) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        response_started = False
+
+        async def _send(message: dict[str, Any]) -> None:
+            nonlocal response_started
+            if message["type"] == "http.response.start":
+                response_started = True
+            await send(message)
+
+        try:
+            await self.app(scope, receive, _send)
+        except Exception as exc:
+            scope.setdefault("state", {})["unhandled_exc"] = exc
+            if response_started:
+                raise
+            response = JSONResponse({"detail": "Internal server error"}, status_code=500)
+            await response(scope, receive, send)
+
+
+# Add innermost-to-outermost: _InnerExceptionMiddleware -> CORSMiddleware -> process_time_middleware.
+app.add_middleware(_InnerExceptionMiddleware)
 
 CORS_ORIGINS = ["http://localhost:5500"]
 app.add_middleware(
@@ -167,6 +183,39 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def process_time_middleware(
+    request: Request,
+    call_next: Callable[[Request], Awaitable[Response]],
+) -> Response:
+    start = time.perf_counter()
+    response: Response | None = None
+    error_exc: BaseException | None = None
+    try:
+        response = await call_next(request)
+        error_exc = request.scope.get("state", {}).get("unhandled_exc")
+    except Exception as exc:
+        error_exc = exc
+        response = JSONResponse({"detail": "Internal server error"}, status_code=500)
+    finally:
+        elapsed = time.perf_counter() - start
+        status_code = response.status_code if response is not None else 500
+        if response is not None:
+            response.headers["X-Process-Time"] = f"{elapsed:.6f}"
+        if error_exc is not None:
+            logger.error(
+                "%s %s -> %s (%.6fs)",
+                request.method,
+                request.url.path,
+                status_code,
+                elapsed,
+                exc_info=error_exc,
+            )
+        else:
+            logger.info("%s %s -> %s (%.6fs)", request.method, request.url.path, status_code, elapsed)
+    return response
 
 
 def hours_until(departure_at: str, now: str) -> float:
@@ -491,18 +540,18 @@ def operator_summary(
         status_rows = db.execute(select(Booking.status, func.count(Booking.id)).group_by(Booking.status)).all()
         bookings_by_status = {row_status: int(cnt) for row_status, cnt in status_rows if cnt > 0}
 
+        total_seats_expr = func.coalesce(func.sum(Booking.seats), 0)
         busiest = db.execute(
             select(
                 Route.id,
                 Route.origin,
                 Route.destination,
-                func.coalesce(func.sum(Booking.seats), 0).label("total_seats"),
+                total_seats_expr.label("total_seats"),
             )
-            .join(Trip, Trip.route_id == Route.id)
-            .join(Booking, Booking.trip_id == Trip.id)
-            .where(Booking.status != "cancelled")
+            .outerjoin(Trip, Trip.route_id == Route.id)
+            .outerjoin(Booking, and_(Booking.trip_id == Trip.id, Booking.status != "cancelled"))
             .group_by(Route.id, Route.origin, Route.destination)
-            .order_by(func.sum(Booking.seats).desc(), Route.id.asc())
+            .order_by(total_seats_expr.desc(), Route.id.asc())
             .limit(1)
         ).first()
 
@@ -567,7 +616,14 @@ def get_route_timetable(
         if t.operator.lower() == op_b_lower
     ]
     merged = merge_sorted(list_a, list_b, key=lambda item: item["departure_at"])
-    return [TimetableEntry(**item) for item in merged]
+    seen_ids: set[int] = set()
+    unique: list[TimetableEntry] = []
+    for item in merged:
+        trip_id = item["trip_id"]
+        if trip_id not in seen_ids:
+            seen_ids.add(trip_id)
+            unique.append(TimetableEntry(**item))
+    return unique
 
 
 @app.post("/ai/search", response_model=AISearchResponse)

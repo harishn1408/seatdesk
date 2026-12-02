@@ -3,12 +3,11 @@ SELECT
     r.origin,
     r.destination,
     COUNT(b.id) AS bookings,
-    SUM(b.seats) AS seats,
-    SUM(b.amount_inr) AS amount_inr
-FROM bookings b
-JOIN trips t ON b.trip_id = t.id
-JOIN routes r ON t.route_id = r.id
-WHERE b.status != 'cancelled'
+    COALESCE(SUM(b.seats), 0) AS seats,
+    COALESCE(SUM(b.amount_inr), 0) AS amount_inr
+FROM routes r
+LEFT JOIN trips t ON t.route_id = r.id
+LEFT JOIN bookings b ON b.trip_id = t.id AND b.status != 'cancelled'
 GROUP BY r.id, r.origin, r.destination;
 
 -- R2

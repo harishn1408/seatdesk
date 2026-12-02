@@ -135,6 +135,23 @@ class TripQuery(BaseModel):
     max_fare_inr: int | None = None
     bus_type: str | None = None
 
+    @field_validator("origin", "destination", "bus_type")
+    @classmethod
+    def normalize_optional_text(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Trip filter string must not be blank")
+        return cleaned
+
+    @field_validator("max_fare_inr")
+    @classmethod
+    def validate_positive_max_fare(cls, value: int | None) -> int | None:
+        if value is not None and value <= 0:
+            raise ValueError("max_fare_inr must be greater than 0")
+        return value
+
 
 class AISearchRequest(BaseModel):
     query: str
