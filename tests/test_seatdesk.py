@@ -339,6 +339,15 @@ class TestSeatDesk(unittest.TestCase):
         self.assertEqual(len(re.findall(r'\btripListEl\.addEventListener\(\s*"click"', app_js)), 1)
         for dom_api in ("document.createElement", "appendChild", "textContent", "data-trip-id", "book-btn"):
             self.assertIn(dom_api, app_js)
+        self.assertRegex(
+            app_js,
+            r"fetch\(\s*buildTripsUrl\([^)]*\)\s*\)\s*\.then\(\s*res\s*=>\s*res\.json\(\)\s*\)",
+        )
+        load_trips_fn = app_js.split("function loadTrips", 1)[1].split("searchForm.addEventListener", 1)[0]
+        fare_guard_idx = load_trips_fn.index('setMessage("Max fare must be a positive whole number");')
+        fare_return_idx = load_trips_fn.index("return;", fare_guard_idx)
+        trip_fetch_idx = load_trips_fn.index("fetch(buildTripsUrl(")
+        self.assertLess(fare_return_idx, trip_fetch_idx)
 
 
 class TestSeatDeskCheckpoints(unittest.TestCase):
@@ -689,6 +698,9 @@ class TestSeatDeskCheckpoints(unittest.TestCase):
                 bad_ai = client.post("/ai/search", json={"query": "Pune to Goa"})
             self.assertEqual(bad_ai.status_code, 502)
 
+        huge_fare_ai = client.post("/ai/search", json={"query": "Pune to Goa under " + ("9" * 5000)})
+        self.assertEqual(huge_fare_ai.status_code, 502)
+
         with patch(
             "llm_client.mock_parse_trip_request",
             return_value='{"origin": " Pune ", "destination": "Goa", "max_fare_inr": 800, "bus_type": null}',
@@ -697,9 +709,13 @@ class TestSeatDeskCheckpoints(unittest.TestCase):
         self.assertEqual(padded_ai.status_code, 200)
         self.assertEqual(padded_ai.json()["parsed"]["origin"], "Pune")
 
-        with patch.dict(os.environ, {"SEATDESK_ENV": "production", "JWT_SECRET": ""}, clear=False):
-            with self.assertRaises(RuntimeError):
-                security._resolve_jwt_secret()
+        for prod_missing_env in (
+            {"SEATDESK_ENV": "production", "JWT_SECRET": ""},
+            {"SEATDESK_ENV": "   ", "APP_ENV": "production", "DATABASE_URL": "sqlite:///./seatdesk.db", "JWT_SECRET": ""},
+        ):
+            with patch.dict(os.environ, prod_missing_env, clear=False):
+                with self.assertRaises(RuntimeError):
+                    security._resolve_jwt_secret()
         with patch.dict(
             os.environ,
             {"SEATDESK_ENV": "production", "JWT_SECRET": security._DEV_FALLBACK_JWT_SECRET},

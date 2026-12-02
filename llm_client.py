@@ -32,7 +32,11 @@ def extract_trip_query(text: str) -> TripQuery:
     """Parse free-text trip search input into a validated TripQuery."""
     mode = (os.getenv("LLM_MODE") or "mock").strip().lower()
     if mode == "mock":
-        return _validate_trip_query_json(mock_parse_trip_request(text), "mock")
+        try:
+            raw = mock_parse_trip_request(text)
+        except ValueError as exc:
+            raise LLMParseError("Invalid structured query from mock") from exc
+        return _validate_trip_query_json(raw, "mock")
 
     if mode == "gemini":
         api_key = os.getenv("GEMINI_API_KEY") or ""

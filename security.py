@@ -22,8 +22,10 @@ _LOCAL_ENVS = {"", "dev", "development", "local", "test"}
 
 def _resolve_jwt_secret() -> str:
     env_name = (
-        os.getenv("SEATDESK_ENV") or os.getenv("APP_ENV") or os.getenv("ENVIRONMENT") or ""
-    ).strip().lower()
+        (os.getenv("SEATDESK_ENV") or "").strip()
+        or (os.getenv("APP_ENV") or "").strip()
+        or (os.getenv("ENVIRONMENT") or "").strip()
+    ).lower()
     db_url = (os.getenv("DATABASE_URL") or "sqlite:///./seatdesk.db").strip().lower()
     is_local_demo = env_name in _LOCAL_ENVS and db_url.startswith("sqlite")
     configured = (os.getenv("JWT_SECRET") or "").strip()
