@@ -241,12 +241,21 @@ class TestSeatDesk(unittest.TestCase):
         self.assertEqual(blank_login.status_code, 401)
         self.assertEqual(blank_login.json()["detail"], "Wrong email or password")
 
-        bad_sub = jwt.encode(
-            {"sub": "true", "role": "passenger", "exp": datetime.now(timezone.utc) + timedelta(minutes=5)},
-            security.JWT_SECRET,
-            algorithm=security.JWT_ALGORITHM,
-        )
-        self.assertEqual(client.get("/auth/me", headers={"Authorization": f"Bearer {bad_sub}"}).status_code, 401)
+        future_exp = datetime.now(timezone.utc) + timedelta(minutes=5)
+        for bad_claims in (
+            {"sub": "true", "role": "passenger", "exp": future_exp},
+            {"sub": "+5", "role": "passenger", "exp": future_exp},
+            {"sub": "05", "role": "passenger", "exp": future_exp},
+            {"sub": " 5 ", "role": "passenger", "exp": future_exp},
+            {"sub": "0", "role": "passenger", "exp": future_exp},
+            {"sub": "5", "role": "passenger"},
+            {"role": "passenger", "exp": future_exp},
+        ):
+            bad_tok = jwt.encode(bad_claims, security.JWT_SECRET, algorithm=security.JWT_ALGORITHM)
+            self.assertEqual(client.get("/auth/me", headers={"Authorization": f"Bearer {bad_tok}"}).status_code, 401)
+
+        for bool_body in ({"trip_id": 22, "seats": True}, {"trip_id": True, "seats": 1}):
+            self.assertEqual(client.post("/bookings", json=bool_body, headers=headers).status_code, 422)
 
     def test_algo_reference_checkpoints(self):
         self.assertEqual(merge_sorted([360, 540, 1320], [375, 540, 900]), [360, 375, 540, 540, 900, 1320])
@@ -693,6 +702,7 @@ class TestSeatDeskCheckpoints(unittest.TestCase):
         for bad_json in (
             '{"origin": "   ", "destination": "Goa", "max_fare_inr": 800, "bus_type": null}',
             '{"origin": "Pune", "destination": "Goa", "max_fare_inr": -50, "bus_type": null}',
+            '{"origin": "Pune", "destination": "Goa", "max_fare_inr": true, "bus_type": null}',
         ):
             with patch("llm_client.mock_parse_trip_request", return_value=bad_json):
                 bad_ai = client.post("/ai/search", json={"query": "Pune to Goa"})

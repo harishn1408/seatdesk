@@ -84,11 +84,15 @@ def get_current_user(
             credentials.credentials,
             JWT_SECRET,
             algorithms=[JWT_ALGORITHM],
+            options={"require": ["exp", "sub"]},
         )
-        user_id = int(payload["sub"])
-    except (InvalidTokenError, KeyError, TypeError, ValueError) as exc:
+        sub = payload["sub"]
+    except (InvalidTokenError, KeyError, TypeError) as exc:
         raise unauthorized from exc
 
+    if not isinstance(sub, str) or not sub.isascii() or not sub.isdigit() or sub.startswith("0"):
+        raise unauthorized
+    user_id = int(sub)
     if user_id < 1 or user_id > DB_INT_MAX:
         raise unauthorized
     user = db.get(User, user_id)

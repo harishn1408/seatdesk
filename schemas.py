@@ -1,7 +1,7 @@
 """Pydantic v2 request and response schemas for SeatDesk."""
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
 
 
 class RegisterRequest(BaseModel):
@@ -78,8 +78,8 @@ class TripPage(BaseModel):
 
 
 class BookingCreate(BaseModel):
-    trip_id: int
-    seats: int = Field(ge=1, le=6)
+    trip_id: StrictInt
+    seats: StrictInt = Field(ge=1, le=6)
 
 
 class BookingOut(BaseModel):
@@ -132,7 +132,7 @@ class TimetableEntry(BaseModel):
 class TripQuery(BaseModel):
     origin: str | None = None
     destination: str | None = None
-    max_fare_inr: int | None = None
+    max_fare_inr: StrictInt | None = None
     bus_type: str | None = None
 
     @field_validator("origin", "destination", "bus_type")
