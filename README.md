@@ -70,6 +70,11 @@ Open `http://localhost:5500` in your browser (API docs are available at `http://
 | `POST /ai/search` | anyone | `200` `{parsed, total, trips}` | `422` invalid body; `502` empty or invalid model reply |
 | `GET /advisories/search` | anyone | `200` ranked `[{id, title, score}]` | `422` `q` missing / `< 3` chars or `top_k` outside `1..8` |
 
+Behavior notes:
+- `GET /operator/summary` returns `busiest_route_seats=0` and picks the lowest `route_id` (`"Bengaluru to Chennai"` on seeded routes) when no non-cancelled bookings exist, or `""` with `0` if the `routes` table is empty.
+- `GET /routes/{route_id}/timetable` deduplicates merged trips by `trip_id` when `operator_a` and `operator_b` name the same operator.
+- Every HTTP request—including `OPTIONS` CORS preflights and unexpected JSON `500` errors—includes `X-Process-Time` and writes one request log record.
+
 ## Algorithms
 
 | Function | Time complexity | Notes / measured counts |
