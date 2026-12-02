@@ -68,6 +68,7 @@ function clearStoredSession() {
   roleDeskSeq += 1;
   localStorage.removeItem(TOKEN_KEY);
   deskBookingsPage = 1;
+  deskContentEl.removeAttribute("aria-busy");
   deskContentEl.replaceChildren();
   setStudioMessage("");
   updateSessionIndicator("Not signed in");
@@ -415,9 +416,13 @@ tripListEl.addEventListener("click", event => {
     return;
   }
   const tripId = Number(btn.getAttribute("data-trip-id"));
+  const actionSessionSeq = sessionSeq;
   btn.disabled = true;
   createBookingRequest(tripId, token)
     .then(result => {
+      if (actionSessionSeq !== sessionSeq) {
+        return;
+      }
       if (result.status === 201) {
         setMessage(`Seat held: booking #${result.data.id}, INR ${result.data.amount_inr}`);
         loadTrips(false);
@@ -430,6 +435,9 @@ tripListEl.addEventListener("click", event => {
       }
     })
     .catch(() => {
+      if (actionSessionSeq !== sessionSeq) {
+        return;
+      }
       setMessage("Could not reach SeatDesk");
     })
     .finally(() => {
@@ -530,7 +538,7 @@ function runAiSearch(queryText, showMessage = true) {
         if (showMessage) {
           setStudioMessage(`AI search matched ${res.data.total} trip(s)`);
         }
-      } else {
+      } else if (showMessage) {
         aiParsedEl.replaceChildren();
         aiResultsEl.replaceChildren();
         showStudioDetail(res.data, "AI search failed");
@@ -540,7 +548,9 @@ function runAiSearch(queryText, showMessage = true) {
       if (requestSeq !== aiSearchSeq) {
         return;
       }
-      reportStudioOffline();
+      if (showMessage) {
+        reportStudioOffline();
+      }
     });
 }
 
@@ -572,9 +582,13 @@ aiResultsEl.addEventListener("click", event => {
     return;
   }
   const tripId = Number(btn.getAttribute("data-trip-id"));
+  const actionSessionSeq = sessionSeq;
   btn.disabled = true;
   createBookingRequest(tripId, token)
     .then(res => {
+      if (actionSessionSeq !== sessionSeq) {
+        return;
+      }
       if (res.status === 201) {
         setStudioMessage(`Seat held: booking #${res.data.id}, INR ${res.data.amount_inr}`);
         if (lastAiQuery) {
@@ -586,7 +600,12 @@ aiResultsEl.addEventListener("click", event => {
         showStudioDetail(res.data, "Could not create booking");
       }
     })
-    .catch(reportStudioOffline)
+    .catch(() => {
+      if (actionSessionSeq !== sessionSeq) {
+        return;
+      }
+      reportStudioOffline();
+    })
     .finally(() => {
       btn.disabled = false;
     });
@@ -792,10 +811,11 @@ function renderPaginatedBookings(bData, role, page) {
   }
 }
 
-function loadRoleDesk(showMessage = true, requestedPage = deskBookingsPage) {
+function loadRoleDesk(showMessage = true, requestedPage = deskBookingsPage, reportError = showMessage) {
   const token = localStorage.getItem(TOKEN_KEY);
   if (!token) {
     roleDeskSeq += 1;
+    deskContentEl.removeAttribute("aria-busy");
     deskContentEl.replaceChildren();
     const p = document.createElement("p");
     p.className = "studio-hint";
@@ -808,7 +828,9 @@ function loadRoleDesk(showMessage = true, requestedPage = deskBookingsPage) {
   }
 
   const pageToLoad = Number.isInteger(requestedPage) && requestedPage >= 1 ? requestedPage : deskBookingsPage;
+  const showError = Boolean(showMessage || reportError);
   const requestSeq = ++roleDeskSeq;
+  deskContentEl.setAttribute("aria-busy", "true");
 
   fetchMe(token)
     .then(meRes => {
@@ -816,8 +838,11 @@ function loadRoleDesk(showMessage = true, requestedPage = deskBookingsPage) {
         return;
       }
       if (meRes.status !== 200) {
+        deskContentEl.removeAttribute("aria-busy");
         clearIfUnauthorized(meRes.status);
-        showStudioDetail(meRes.data, "Session invalid");
+        if (showError || meRes.status === 401) {
+          showStudioDetail(meRes.data, "Session invalid");
+        }
         return;
       }
       const user = meRes.data;
@@ -833,9 +858,12 @@ function loadRoleDesk(showMessage = true, requestedPage = deskBookingsPage) {
           if (requestSeq !== roleDeskSeq) {
             return;
           }
+          deskContentEl.removeAttribute("aria-busy");
           if (bRes.status !== 200 || !Array.isArray(bRes.data.items)) {
             clearIfUnauthorized(bRes.status);
-            showStudioDetail(bRes.data, "Could not load bookings");
+            if (showError || bRes.status === 401) {
+              showStudioDetail(bRes.data, "Could not load bookings");
+            }
             return;
           }
           updateSessionIndicator(`Signed in: ${user.email} (${user.role})`);
@@ -847,6 +875,7 @@ function loadRoleDesk(showMessage = true, requestedPage = deskBookingsPage) {
           }
         });
       } else if (user.role === "conductor") {
+        deskContentEl.removeAttribute("aria-busy");
         updateSessionIndicator(`Signed in: ${user.email} (${user.role})`);
         const form = document.createElement("form");
         form.id = "conductor-form";
@@ -887,6 +916,7 @@ function loadRoleDesk(showMessage = true, requestedPage = deskBookingsPage) {
           if (requestSeq !== roleDeskSeq) {
             return;
           }
+          deskContentEl.removeAttribute("aria-busy");
           if (sumRes.status === 401 || bRes.status === 401) {
             clearStoredSession();
             const errRes = sumRes.status === 401 ? sumRes : bRes;
@@ -894,11 +924,15 @@ function loadRoleDesk(showMessage = true, requestedPage = deskBookingsPage) {
             return;
           }
           if (sumRes.status !== 200) {
-            showStudioDetail(sumRes.data, "Could not load operator summary");
+            if (showError) {
+              showStudioDetail(sumRes.data, "Could not load operator summary");
+            }
             return;
           }
           if (bRes.status !== 200 || !Array.isArray(bRes.data.items)) {
-            showStudioDetail(bRes.data, "Could not load bookings");
+            if (showError) {
+              showStudioDetail(bRes.data, "Could not load bookings");
+            }
             return;
           }
 
@@ -942,27 +976,36 @@ function loadRoleDesk(showMessage = true, requestedPage = deskBookingsPage) {
             setStudioMessage("Operator summary loaded");
           }
         });
+      } else {
+        deskContentEl.removeAttribute("aria-busy");
       }
     })
     .catch(() => {
       if (requestSeq !== roleDeskSeq) {
         return;
       }
-      reportStudioOffline();
+      deskContentEl.removeAttribute("aria-busy");
+      if (showError) {
+        reportStudioOffline();
+      }
     });
 }
 
 loadDeskBtn.addEventListener("click", () => {
-  loadRoleDesk(true, 1);
+  loadRoleDesk(true, 1, true);
 });
 
 function runDeskRequest(btn, makeRequest, onSuccess, fallback) {
   if (btn.disabled) {
     return;
   }
+  const actionSessionSeq = sessionSeq;
   btn.disabled = true;
   makeRequest()
     .then(res => {
+      if (actionSessionSeq !== sessionSeq) {
+        return;
+      }
       if (res.status === 200) {
         onSuccess(res);
       } else {
@@ -970,7 +1013,12 @@ function runDeskRequest(btn, makeRequest, onSuccess, fallback) {
         showStudioDetail(res.data, fallback);
       }
     })
-    .catch(reportStudioOffline)
+    .catch(() => {
+      if (actionSessionSeq !== sessionSeq) {
+        return;
+      }
+      reportStudioOffline();
+    })
     .finally(() => {
       btn.disabled = false;
     });
@@ -992,9 +1040,12 @@ deskContentEl.addEventListener("click", event => {
 
   const targetPage = btn.getAttribute("data-desk-page");
   if (targetPage) {
+    if (deskContentEl.hasAttribute("aria-busy")) {
+      return;
+    }
     const parsedPage = Number(targetPage);
     if (Number.isInteger(parsedPage) && parsedPage >= 1 && parsedPage !== deskBookingsPage) {
-      loadRoleDesk(false, parsedPage);
+      loadRoleDesk(false, parsedPage, true);
     }
     return;
   }

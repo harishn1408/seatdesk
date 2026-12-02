@@ -24,7 +24,13 @@ sys.path.insert(0, str(ROOT_DIR))
 
 _TMP_DIR = tempfile.TemporaryDirectory()
 os.environ["DATABASE_URL"] = f"sqlite:///{Path(_TMP_DIR.name) / 'test_seatdesk.db'}"
-os.environ.setdefault("JWT_SECRET", "seatdesk-dev-secret-key-at-least-32-chars")
+os.environ["JWT_SECRET"] = "seatdesk-dev-secret-key-at-least-32-chars"
+os.environ["JWT_EXPIRE_MINUTES"] = "60"
+os.environ["LLM_MODE"] = "mock"
+os.environ["GEMINI_API_KEY"] = ""
+os.environ["SEATDESK_ENV"] = "test"
+os.environ["APP_ENV"] = ""
+os.environ["ENVIRONMENT"] = ""
 
 from fastapi.testclient import TestClient
 
@@ -991,6 +997,179 @@ vm.runInContext(apiCode + "\n" + appCode, ctx);
   assert.strictEqual(elementsById["session-status"].textContent, "Not signed in");
   assert.strictEqual(elementsById["message"].textContent, "Signed out");
   assert.strictEqual(elementsById["register-form"]._submitBtn.disabled, false);
+
+  function findButton(node, pred) {
+    if (node.tagName === "BUTTON" && pred(node)) {
+      return node;
+    }
+    for (const child of node.children) {
+      const hit = findButton(child, pred);
+      if (hit) {
+        return hit;
+      }
+    }
+    return null;
+  }
+
+  // Delayed 401 on trip booking or AI booking after user switch does not log out new user
+  elementsById["email"].value = "usera@mail.test";
+  elementsById["password"].value = "SeatDesk@2026";
+  elementsById["login-form"].dispatch("submit");
+  pending.shift().resolve(200, { access_token: "token-a", token_type: "bearer" });
+  await flush();
+
+  const tripBookBtn = findButton(elementsById["trip-list"], b => b.classList.contains("book-btn"));
+  elementsById["trip-list"].dispatch("click", { target: tripBookBtn });
+  assert.strictEqual(tripBookBtn.disabled, true);
+  const delayedTripBook = pending.shift();
+
+  elementsById["email"].value = "userb@mail.test";
+  elementsById["password"].value = "SeatDesk@2026";
+  elementsById["login-form"].dispatch("submit");
+  pending.shift().resolve(200, { access_token: "token-b", token_type: "bearer" });
+  await flush();
+  assert.strictEqual(store.seatdesk_token, "token-b");
+
+  delayedTripBook.resolve(401, { detail: "Invalid or expired token" });
+  await flush();
+  assert.strictEqual(store.seatdesk_token, "token-b");
+  assert.strictEqual(elementsById["session-status"].textContent, "Signed in: userb@mail.test");
+  assert.strictEqual(elementsById["message"].textContent, "Logged in as userb@mail.test");
+  assert.strictEqual(tripBookBtn.disabled, false);
+
+  // Delayed 401 on AI booking after user switch + AI background refresh failure keeps confirmation & cards
+  elementsById["ai-query"].value = "Pune to Goa under 800";
+  elementsById["ai-form"].dispatch("submit");
+  pending.shift().resolve(200, {
+    parsed: { origin: "Pune", destination: "Goa", max_fare_inr: 800, bus_type: null },
+    total: 1,
+    trips: [{ id: 42, origin: "Pune", destination: "Goa", operator: "Coastline Express", bus_type: "Non-AC Seater", departure_at: "2026-12-01 18:00:00", fare_inr: 620, seats_left: 40 }],
+  });
+  await flush();
+
+  const aiActionBtn = findButton(elementsById["ai-results"], b => b.classList.contains("ai-book-btn"));
+  elementsById["ai-results"].dispatch("click", { target: aiActionBtn });
+  assert.strictEqual(aiActionBtn.disabled, true);
+  const delayedAi401 = pending.shift();
+
+  elementsById["email"].value = "userc@mail.test";
+  elementsById["password"].value = "SeatDesk@2026";
+  elementsById["login-form"].dispatch("submit");
+  pending.shift().resolve(200, { access_token: "token-c", token_type: "bearer" });
+  await flush();
+
+  delayedAi401.resolve(401, { detail: "Invalid or expired token" });
+  await flush();
+  assert.strictEqual(store.seatdesk_token, "token-c");
+  assert.strictEqual(elementsById["session-status"].textContent, "Signed in: userc@mail.test");
+  assert.strictEqual(aiActionBtn.disabled, false);
+
+  // AI booking background refresh 502 and offline keep "Seat held" message and AI cards
+  elementsById["ai-results"].dispatch("click", { target: aiActionBtn });
+  pending.shift().resolve(201, { id: 777, trip_id: 42, seats: 1, amount_inr: 620, status: "held" });
+  await flush();
+  assert.strictEqual(elementsById["studio-message"].textContent, "Seat held: booking #777, INR 620");
+  const bgAiErr = pending.shift();
+  const bgTripsOk1 = pending.shift();
+  bgAiErr.resolve(502, { detail: "AI provider error" });
+  bgTripsOk1.resolve(200, { items: [], total: 0, page: 1, limit: 10 });
+  await flush();
+  assert.strictEqual(elementsById["studio-message"].textContent, "Seat held: booking #777, INR 620");
+  assert(textTree(elementsById["ai-results"]).includes("Pune to Goa"));
+
+  elementsById["ai-results"].dispatch("click", { target: aiActionBtn });
+  pending.shift().resolve(201, { id: 778, trip_id: 42, seats: 1, amount_inr: 620, status: "held" });
+  await flush();
+  assert.strictEqual(elementsById["studio-message"].textContent, "Seat held: booking #778, INR 620");
+  const bgAiOffline = pending.shift();
+  const bgTripsOk2 = pending.shift();
+  bgAiOffline.reject(new Error("offline"));
+  bgTripsOk2.resolve(200, { items: [], total: 0, page: 1, limit: 10 });
+  await flush();
+  assert.strictEqual(elementsById["studio-message"].textContent, "Seat held: booking #778, INR 620");
+  assert(textTree(elementsById["ai-results"]).includes("Pune to Goa"));
+
+  // Pending Role Desk action after sign-out is ignored; background desk refresh error preserves success message
+  elementsById["load-desk-btn"].dispatch("click");
+  const paxUser = { id: 7, email: "userc@mail.test", full_name: "User C", role: "passenger" };
+  pending.shift().resolve(200, paxUser);
+  await flush();
+  pending.shift().resolve(200, {
+    items: [{ id: 801, trip_id: 42, seats: 1, amount_inr: 620, status: "held" }],
+    total: 25,
+    page: 1,
+    limit: 20,
+  });
+  await flush();
+
+  const payBtn1 = findButton(elementsById["desk-content"], b => b.getAttribute("data-action") === "pay");
+  elementsById["desk-content"].dispatch("click", { target: payBtn1 });
+  assert.strictEqual(payBtn1.disabled, true);
+  const pendingPayAfterLogout = pending.shift();
+  elementsById["logout-btn"].dispatch("click");
+  assert.strictEqual(elementsById["studio-message"].textContent, "");
+  pendingPayAfterLogout.resolve(200, { id: 801, trip_id: 42, seats: 1, amount_inr: 620, status: "confirmed" });
+  await flush();
+  assert.strictEqual(store.seatdesk_token, undefined);
+  assert.strictEqual(elementsById["studio-message"].textContent, "");
+  assert.strictEqual(elementsById["desk-content"].children.length, 0);
+  assert.strictEqual(payBtn1.disabled, false);
+
+  // Re-login, pay booking with offline background refresh preserving payment confirmation, and Role Desk pager throttle + Load My Desk supersede
+  elementsById["email"].value = "userc@mail.test";
+  elementsById["password"].value = "SeatDesk@2026";
+  elementsById["login-form"].dispatch("submit");
+  pending.shift().resolve(200, { access_token: "token-c2", token_type: "bearer" });
+  await flush();
+  elementsById["load-desk-btn"].dispatch("click");
+  pending.shift().resolve(200, paxUser);
+  await flush();
+  pending.shift().resolve(200, {
+    items: [{ id: 801, trip_id: 42, seats: 1, amount_inr: 620, status: "held" }],
+    total: 25,
+    page: 1,
+    limit: 20,
+  });
+  await flush();
+
+  const payBtn2 = findButton(elementsById["desk-content"], b => b.getAttribute("data-action") === "pay");
+  elementsById["desk-content"].dispatch("click", { target: payBtn2 });
+  pending.shift().resolve(200, { id: 801, trip_id: 42, seats: 1, amount_inr: 620, status: "confirmed" });
+  await flush();
+  assert.strictEqual(elementsById["studio-message"].textContent, "Booking #801 confirmed (INR 620 charged)");
+  pending.shift().resolve(200, paxUser);
+  await flush();
+  pending.shift().reject(new Error("offline"));
+  await flush();
+  assert.strictEqual(elementsById["studio-message"].textContent, "Booking #801 confirmed (INR 620 charged)");
+  assert.strictEqual(elementsById["desk-content"].hasAttribute("aria-busy"), false);
+
+  const deskNextBtn = findButton(elementsById["desk-content"], b => b.getAttribute("data-desk-page") === "2");
+  elementsById["desk-content"].dispatch("click", { target: deskNextBtn });
+  assert.strictEqual(elementsById["desk-content"].hasAttribute("aria-busy"), true);
+  assert.strictEqual(pending.length, 1);
+  // Rapid repeat click on Next Page is throttled while aria-busy is set
+  elementsById["desk-content"].dispatch("click", { target: deskNextBtn });
+  assert.strictEqual(pending.length, 1);
+  // Load My Desk still supersedes an in-flight page load
+  elementsById["load-desk-btn"].dispatch("click");
+  assert.strictEqual(pending.length, 2);
+  const staleMe = pending.shift();
+  const freshMe = pending.shift();
+  freshMe.resolve(200, paxUser);
+  await flush();
+  const freshPage1 = pending.shift();
+  freshPage1.resolve(200, {
+    items: [{ id: 901, trip_id: 42, seats: 1, amount_inr: 620, status: "confirmed" }],
+    total: 25,
+    page: 1,
+    limit: 20,
+  });
+  await flush();
+  staleMe.resolve(200, paxUser);
+  await flush();
+  assert.strictEqual(elementsById["desk-content"].hasAttribute("aria-busy"), false);
+  assert(textTree(elementsById["desk-content"]).includes("#901"));
 })().catch(err => {
   console.error(err);
   process.exit(1);
@@ -1320,6 +1499,9 @@ class TestSeatDeskCheckpoints(unittest.TestCase):
         with self.assertLogs("seatdesk", level="INFO") as crlf_logs:
             crlf_resp = client.get("/unknown/%0d%0aFORGED")
             ls_resp = client.get("/unknown/%E2%80%A8FORGED")
+            nel_resp = client.get("/unknown/%C2%85FORGED")
+            vt_resp = client.get("/unknown/%0BFORGED")
+            ansi_resp = client.get("/unknown/%1B%5B31mRED")
             fake_req = types.SimpleNamespace(
                 method="GET",
                 url=types.SimpleNamespace(path="/trips/\r\nFORGED"),
@@ -1334,12 +1516,19 @@ class TestSeatDeskCheckpoints(unittest.TestCase):
             asyncio.run(main.process_time_middleware(fake_req, _ok_next))
         self.assertEqual(crlf_resp.status_code, 404)
         self.assertEqual(ls_resp.status_code, 404)
-        self.assertEqual(len(crlf_logs.records), 3)
+        self.assertEqual(nel_resp.status_code, 404)
+        self.assertEqual(vt_resp.status_code, 404)
+        self.assertEqual(ansi_resp.status_code, 404)
+        self.assertEqual(len(crlf_logs.records), 6)
         for line in crlf_logs.output:
-            self.assertNotIn("\r", line)
-            self.assertNotIn("\n", line)
+            self.assertEqual(len(line.splitlines()), 1)
+            for forbidden in ("\r", "\n", "\x0b", "\x85", "\x1b"):
+                self.assertNotIn(forbidden, line)
         self.assertIn(r"GET /unknown/\u2028FORGED -> 404", crlf_logs.records[1].getMessage())
-        self.assertIn(r"GET /trips/\r\nFORGED -> 200", crlf_logs.records[2].getMessage())
+        self.assertIn(r"GET /unknown/\x85FORGED -> 404", crlf_logs.records[2].getMessage())
+        self.assertIn(r"GET /unknown/\x0bFORGED -> 404", crlf_logs.records[3].getMessage())
+        self.assertIn(r"GET /unknown/\x1b[31mRED -> 404", crlf_logs.records[4].getMessage())
+        self.assertIn(r"GET /trips/\r\nFORGED -> 200", crlf_logs.records[5].getMessage())
 
         lz_resp = client.get("/trips", params={"origin": "Pune", "destination": "Goa", "max_fare": "0800"})
         self.assertEqual(lz_resp.status_code, 200)

@@ -204,7 +204,15 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-_LOG_ESCAPE = str.maketrans({"\r": "\\r", "\n": "\\n", "\u2028": "\\u2028", "\u2029": "\\u2029"})
+_LOG_ESCAPE = str.maketrans(
+    {
+        **{chr(cp): f"\\x{cp:02x}" for cp in (*range(0x00, 0x20), *range(0x7F, 0xA0))},
+        "\r": "\\r",
+        "\n": "\\n",
+        "\u2028": "\\u2028",
+        "\u2029": "\\u2029",
+    }
+)
 
 
 @app.middleware("http")
