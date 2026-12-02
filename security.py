@@ -50,7 +50,10 @@ bearer_scheme = HTTPBearer(auto_error=True)
 
 def hash_password(password: str) -> str:
     """Hash a password with bcrypt after enforcing the 72-byte limit."""
-    encoded = password.encode("utf-8")
+    try:
+        encoded = password.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise ValueError("Password must be valid UTF-8") from exc
     if len(encoded) > 72:
         raise ValueError("Password must be at most 72 bytes")
     return bcrypt.hashpw(encoded, bcrypt.gensalt()).decode("utf-8")
@@ -58,10 +61,14 @@ def hash_password(password: str) -> str:
 
 def verify_password(password: str, password_hash: str) -> bool:
     """Verify a password against a stored bcrypt hash safely."""
-    encoded = password.encode("utf-8")
+    try:
+        encoded = password.encode("utf-8")
+        hash_bytes = password_hash.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
     if len(encoded) > 72:
         return False
-    return bcrypt.checkpw(encoded, password_hash.encode("utf-8"))
+    return bcrypt.checkpw(encoded, hash_bytes)
 
 
 def create_access_token(user_id: int, role: str) -> str:

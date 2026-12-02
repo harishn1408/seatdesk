@@ -103,6 +103,26 @@ class TestSeatDesk(unittest.TestCase):
             json={"email": "aarav@mail.test", "password": "a" * 73},
         )
         self.assertEqual(response.status_code, 401)
+        self.assertFalse(security.verify_password("\ud800", security.DUMMY_PASSWORD_HASH))
+        for email_addr in ("aarav@mail.test", "missing.user@mail.test"):
+            bad_pw = client.post(
+                "/auth/login",
+                content=f'{{"email":"{email_addr}","password":"\\ud800"}}'.encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+            )
+            self.assertEqual(bad_pw.status_code, 401)
+            self.assertEqual(bad_pw.json()["detail"], "Wrong email or password")
+        bad_email = client.post(
+            "/auth/login",
+            content=b'{"email":"\\ud800@mail.test","password":"secret"}',
+            headers={"Content-Type": "application/json"},
+        )
+        self.assertEqual(bad_email.status_code, 422)
+        nul_login = client.post(
+            "/auth/login",
+            json={"email": "nul\x00@mail.test", "password": "secret"},
+        )
+        self.assertEqual(nul_login.status_code, 422)
 
     def test_cosine_similarity_length_mismatch(self):
         with self.assertRaises(ValueError):
@@ -226,9 +246,25 @@ class TestSeatDesk(unittest.TestCase):
             "/auth/register",
             json={"email": "short.pw@mail.test", "password": "short", "full_name": "Valid Name"},
         )
+        nul_email = client.post(
+            "/auth/register",
+            json={"email": "nul\x00@mail.test", "password": "Password123", "full_name": "Valid Name"},
+        )
+        nul_name = client.post(
+            "/auth/register",
+            json={"email": "valid.nul@mail.test", "password": "Password123", "full_name": "Bad\x00Name"},
+        )
+        bad_pw_uni = client.post(
+            "/auth/register",
+            content=b'{"email":"uni@mail.test","password":"\\ud8001234567","full_name":"Uni User"}',
+            headers={"Content-Type": "application/json"},
+        )
         self.assertEqual(long_email.status_code, 422)
         self.assertEqual(long_name.status_code, 422)
         self.assertEqual(short_pw.status_code, 422)
+        self.assertEqual(nul_email.status_code, 422)
+        self.assertEqual(nul_name.status_code, 422)
+        self.assertEqual(bad_pw_uni.status_code, 422)
 
         payload = {"email": "concurrent.reg@mail.test", "password": "Password123", "full_name": "Race User"}
         with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
@@ -780,10 +816,22 @@ class TestSeatDeskCheckpoints(unittest.TestCase):
             '{"origin": "   ", "destination": "Goa", "max_fare_inr": 800, "bus_type": null}',
             '{"origin": "Pune", "destination": "Goa", "max_fare_inr": -50, "bus_type": null}',
             '{"origin": "Pune", "destination": "Goa", "max_fare_inr": true, "bus_type": null}',
+            '{"origin": "Pu\\u0000ne", "destination": "Goa", "max_fare_inr": 800, "bus_type": null}',
         ):
             with patch("llm_client.mock_parse_trip_request", return_value=bad_json):
                 bad_ai = client.post("/ai/search", json={"query": "Pune to Goa"})
             self.assertEqual(bad_ai.status_code, 502)
+
+        for nul_path in (
+            "/trips?origin=Pu%00ne",
+            "/trips?destination=Go%00a",
+            "/trips?bus_type=AC%00Seater",
+        ):
+            self.assertEqual(client.get(nul_path).status_code, 422)
+        self.assertEqual(
+            client.get("/bookings?status=he%00ld", headers=self._login_headers("aarav@mail.test")).status_code,
+            422,
+        )
 
         with self.assertRaises(LLMParseError):
             extract_trip_query("Pune to Goa under " + ("9" * 5000))

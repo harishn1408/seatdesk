@@ -1,13 +1,23 @@
 """Pydantic v2 request and response schemas for SeatDesk."""
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StrictInt, field_validator
+
+
+def ensure_no_nul(value: str) -> str:
+    """Reject NUL bytes that PostgreSQL text columns and query parameters disallow."""
+    if "\x00" in value:
+        raise ValueError("NUL characters are not allowed")
+    return value
+
+
+NoNulStr = Annotated[str, AfterValidator(ensure_no_nul)]
 
 
 class RegisterRequest(BaseModel):
-    email: str = Field(min_length=1, max_length=255)
+    email: NoNulStr = Field(min_length=1, max_length=255)
     password: str
-    full_name: str = Field(min_length=1, max_length=100)
+    full_name: NoNulStr = Field(min_length=1, max_length=100)
 
     @field_validator("email")
     @classmethod
@@ -36,7 +46,7 @@ class RegisterRequest(BaseModel):
 
 
 class LoginRequest(BaseModel):
-    email: str = Field(min_length=1)
+    email: NoNulStr = Field(min_length=1)
     password: str
 
     @field_validator("email")
@@ -130,10 +140,10 @@ class TimetableEntry(BaseModel):
 
 
 class TripQuery(BaseModel):
-    origin: str | None = None
-    destination: str | None = None
+    origin: NoNulStr | None = None
+    destination: NoNulStr | None = None
     max_fare_inr: StrictInt | None = None
-    bus_type: str | None = None
+    bus_type: NoNulStr | None = None
 
     @field_validator("origin", "destination", "bus_type")
     @classmethod

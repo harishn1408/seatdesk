@@ -1,6 +1,7 @@
 """SeatDesk FastAPI application covering Part B booking API and Part C search/timetable."""
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
+import json
 import logging
 import threading
 import time
@@ -18,6 +19,8 @@ from fastapi import (
     Response,
     status as http_status,
 )
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import and_, case, func, select
@@ -40,6 +43,7 @@ from schemas import (
     BookingStatusUpdate,
     CancelResponse,
     LoginRequest,
+    NoNulStr,
     OperatorSummary,
     RegisterRequest,
     ReleaseHoldsResponse,
@@ -138,6 +142,17 @@ _ADVISORY_VECTORS = [
 ]
 
 app = FastAPI(title="SeatDesk API", version="1.0.0")
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(_request: Request, exc: RequestValidationError) -> Response:
+    """Return 422 JSON even when invalid inputs contain lone UTF-16 surrogates."""
+    content = jsonable_encoder({"detail": exc.errors()})
+    try:
+        return JSONResponse(status_code=422, content=content)
+    except UnicodeEncodeError:
+        body = json.dumps(content, ensure_ascii=True, allow_nan=False).encode("utf-8")
+        return Response(content=body, status_code=422, media_type="application/json")
 
 
 class _InnerExceptionMiddleware:
@@ -340,7 +355,12 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)) -> TokenRe
 
 @app.post("/auth/login", response_model=TokenResponse)
 def login(payload: LoginRequest, db: Session = Depends(get_db)) -> TokenResponse:
-    user = db.scalar(select(User).where(func.lower(User.email) == payload.email))
+    try:
+        payload.email.encode("utf-8")
+    except UnicodeEncodeError:
+        user = None
+    else:
+        user = db.scalar(select(User).where(func.lower(User.email) == payload.email))
     password_hash = user.password_hash if user is not None else DUMMY_PASSWORD_HASH
     password_ok = verify_password(payload.password, password_hash)
     if user is None or not password_ok:
@@ -358,9 +378,9 @@ def get_me(current_user: User = Depends(get_current_user)) -> User:
 
 @app.get("/trips", response_model=TripPage)
 def list_trips(
-    origin: str | None = None,
-    destination: str | None = None,
-    bus_type: str | None = None,
+    origin: NoNulStr | None = None,
+    destination: NoNulStr | None = None,
+    bus_type: NoNulStr | None = None,
     max_fare: int | None = Query(default=None, gt=0),
     page: int = Query(default=1, ge=1),
     limit: int = Query(default=10, ge=1, le=50),
@@ -423,7 +443,7 @@ def create_booking(
 
 @app.get("/bookings", response_model=BookingPage)
 def list_bookings(
-    status: str | None = None,
+    status: NoNulStr | None = None,
     page: int = Query(default=1, ge=1),
     limit: int = Query(default=10, ge=1, le=50),
     current_user: User = Depends(require_roles("passenger", "operator")),
