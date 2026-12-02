@@ -55,6 +55,14 @@ function loginRequest(email, password) {
   return postJsonWithStatus("/auth/login", { email: email, password: password }, null);
 }
 
+function registerRequest(email, password, fullName) {
+  return postJsonWithStatus("/auth/register", {
+    email: email,
+    password: password,
+    full_name: fullName,
+  }, null);
+}
+
 function createBookingRequest(tripId, token) {
   return postJsonWithStatus("/bookings", { trip_id: tripId, seats: 1 }, token);
 }

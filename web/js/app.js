@@ -3,6 +3,13 @@ const TOKEN_KEY = "seatdesk_token";
 const loginForm = document.getElementById("login-form");
 const emailInput = document.getElementById("email");
 const passwordInput = document.getElementById("password");
+const authHeadingEl = document.getElementById("auth-heading");
+const authSubtitleEl = document.getElementById("auth-subtitle");
+const authTabsEl = document.querySelector(".auth-tabs");
+const registerForm = document.getElementById("register-form");
+const registerNameInput = document.getElementById("register-name");
+const registerEmailInput = document.getElementById("register-email");
+const registerPasswordInput = document.getElementById("register-password");
 const logoutBtn = document.getElementById("logout-btn");
 const sessionStatusEl = document.getElementById("session-status");
 
@@ -243,6 +250,42 @@ if (tripPaginationEl) {
   });
 }
 
+function setAuthMode(mode) {
+  const isRegister = mode === "register";
+  if (authTabsEl) {
+    for (const btn of authTabsEl.querySelectorAll(".auth-tab")) {
+      const isCurrent = btn.getAttribute("data-auth-mode") === mode;
+      btn.classList.toggle("is-active", isCurrent);
+      btn.setAttribute("aria-selected", isCurrent ? "true" : "false");
+    }
+  }
+  loginForm.classList.toggle("is-hidden", isRegister);
+  if (registerForm) {
+    registerForm.classList.toggle("is-hidden", !isRegister);
+  }
+  if (authHeadingEl) {
+    authHeadingEl.textContent = isRegister ? "Create Passenger Account" : "Sign in to SeatDesk";
+  }
+  if (authSubtitleEl) {
+    authSubtitleEl.textContent = isRegister
+      ? "New accounts register as passengers and sign in automatically."
+      : "Demo: diya@mail.test · ops.manager@seatdesk.test · conductor.one@seatdesk.test (SeatDesk@2026)";
+  }
+}
+
+if (authTabsEl) {
+  authTabsEl.addEventListener("click", event => {
+    if (!(event.target instanceof Element)) {
+      return;
+    }
+    const btn = event.target.closest(".auth-tab[data-auth-mode]");
+    if (!btn) {
+      return;
+    }
+    setAuthMode(btn.getAttribute("data-auth-mode"));
+  });
+}
+
 loginForm.addEventListener("submit", event => {
   event.preventDefault();
   const submitBtn = loginForm.querySelector('button[type="submit"]');
@@ -276,6 +319,45 @@ loginForm.addEventListener("submit", event => {
       }
     });
 });
+
+if (registerForm) {
+  registerForm.addEventListener("submit", event => {
+    event.preventDefault();
+    const submitBtn = registerForm.querySelector('button[type="submit"]');
+    if (submitBtn && submitBtn.disabled) {
+      return;
+    }
+    const fullName = registerNameInput.value.trim();
+    const email = registerEmailInput.value.trim().toLowerCase();
+    const password = registerPasswordInput.value;
+    if (submitBtn) {
+      submitBtn.disabled = true;
+    }
+
+    registerRequest(email, password, fullName)
+      .then(result => {
+        if (result.status === 201 && result.data.access_token) {
+          localStorage.setItem(TOKEN_KEY, result.data.access_token);
+          deskBookingsPage = 1;
+          deskContentEl.replaceChildren();
+          setStudioMessage("");
+          updateSessionIndicator(`Signed in: ${email} (passenger)`);
+          setMessage(`Registered and signed in as ${email}`);
+          registerForm.reset();
+        } else {
+          setMessage(extractDetail(result.data, "Registration failed"));
+        }
+      })
+      .catch(() => {
+        setMessage("Could not reach SeatDesk");
+      })
+      .finally(() => {
+        if (submitBtn) {
+          submitBtn.disabled = false;
+        }
+      });
+  });
+}
 
 logoutBtn.addEventListener("click", () => {
   clearStoredSession();

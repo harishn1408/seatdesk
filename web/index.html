@@ -43,8 +43,14 @@
       </div>
 
       <section class="login-card">
-        <h2>Sign in to SeatDesk</h2>
-        <p class="login-subtitle">Demo: diya@mail.test · ops.manager@seatdesk.test · conductor.one@seatdesk.test (SeatDesk@2026)</p>
+        <div class="auth-card-header">
+          <h2 id="auth-heading">Sign in to SeatDesk</h2>
+          <div class="auth-tabs" role="tablist" aria-label="Authentication mode">
+            <button id="auth-tab-login" type="button" role="tab" aria-selected="true" aria-controls="login-form" class="auth-tab is-active" data-auth-mode="login">Sign In</button>
+            <button id="auth-tab-register" type="button" role="tab" aria-selected="false" aria-controls="register-form" class="auth-tab" data-auth-mode="register">Create Account</button>
+          </div>
+        </div>
+        <p id="auth-subtitle" class="login-subtitle">Demo: diya@mail.test · ops.manager@seatdesk.test · conductor.one@seatdesk.test (SeatDesk@2026)</p>
         <form id="login-form" class="login-page-form">
           <label class="field">
             <span>Email address</span>
@@ -55,6 +61,21 @@
             <input id="password" type="password" placeholder="Enter password" autocomplete="current-password" required>
           </label>
           <button type="submit" class="login-submit-btn">Sign In</button>
+        </form>
+        <form id="register-form" class="login-page-form is-hidden">
+          <label class="field">
+            <span>Full name</span>
+            <input id="register-name" type="text" placeholder="e.g. Mira Nair" autocomplete="name" required>
+          </label>
+          <label class="field">
+            <span>Email address</span>
+            <input id="register-email" type="email" placeholder="you@mail.test" autocomplete="email" required>
+          </label>
+          <label class="field">
+            <span>Password</span>
+            <input id="register-password" type="password" placeholder="At least 8 characters" autocomplete="new-password" required>
+          </label>
+          <button type="submit" class="login-submit-btn">Create Account</button>
         </form>
       </section>
     </section>

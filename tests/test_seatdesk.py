@@ -222,8 +222,13 @@ class TestSeatDesk(unittest.TestCase):
             "/auth/register",
             json={"email": "valid.len@mail.test", "password": "Password123", "full_name": "b" * 101},
         )
+        short_pw = client.post(
+            "/auth/register",
+            json={"email": "short.pw@mail.test", "password": "short", "full_name": "Valid Name"},
+        )
         self.assertEqual(long_email.status_code, 422)
         self.assertEqual(long_name.status_code, 422)
+        self.assertEqual(short_pw.status_code, 422)
 
         payload = {"email": "concurrent.reg@mail.test", "password": "Password123", "full_name": "Race User"}
         with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
@@ -232,6 +237,20 @@ class TestSeatDesk(unittest.TestCase):
                 for f in [pool.submit(lambda: TestClient(main.app).post("/auth/register", json=payload).status_code) for _ in range(4)]
             ]
         self.assertEqual(sorted(codes), [201, 400, 400, 400])
+
+        fresh_reg = client.post(
+            "/auth/register",
+            json={"email": "Fresh.Passenger@mail.test", "password": "Password123", "full_name": "Fresh Passenger"},
+        )
+        self.assertEqual(fresh_reg.status_code, 201, fresh_reg.text)
+        reg_token = fresh_reg.json()["access_token"]
+        reg_headers = {"Authorization": f"Bearer {reg_token}"}
+        me_resp = client.get("/auth/me", headers=reg_headers)
+        self.assertEqual(me_resp.status_code, 200)
+        self.assertEqual(me_resp.json()["email"], "fresh.passenger@mail.test")
+        self.assertEqual(me_resp.json()["role"], "passenger")
+        book_resp = client.post("/bookings", json={"trip_id": 22, "seats": 1}, headers=reg_headers)
+        self.assertEqual(book_resp.status_code, 201, book_resp.text)
 
     def test_edge_cases_and_non_positive_ids(self):
         headers = {"Authorization": "Bearer " + self._token}
@@ -325,13 +344,20 @@ class TestSeatDesk(unittest.TestCase):
                     self.scripts.append(attr_map["src"])
 
         web_dir = ROOT_DIR / "web"
+        index_html = (web_dir / "index.html").read_text(encoding="utf-8")
         parser = _IndexInspector()
-        parser.feed((web_dir / "index.html").read_text(encoding="utf-8"))
+        parser.feed(index_html)
 
         required_ids = {
+            "auth-tab-login",
+            "auth-tab-register",
             "login-form",
             "email",
             "password",
+            "register-form",
+            "register-name",
+            "register-email",
+            "register-password",
             "search-form",
             "origin",
             "destination",
@@ -344,6 +370,10 @@ class TestSeatDesk(unittest.TestCase):
         self.assertEqual(parser.inline_attrs, [])
         self.assertIn("css/style.css", parser.stylesheets)
         self.assertEqual(parser.scripts, ["js/api.js", "js/app.js"])
+
+        register_html = index_html.split('id="register-form"', 1)[1].split("</form>", 1)[0].lower()
+        self.assertNotIn("<select", register_html)
+        self.assertNotIn("role", register_html)
 
         css_text = (web_dir / "css" / "style.css").read_text(encoding="utf-8")
         self.assertIn("display: flex;", css_text)
@@ -359,11 +389,16 @@ class TestSeatDesk(unittest.TestCase):
         self.assertNotIn("innerHTML", combined_js)
         self.assertIn("http://127.0.0.1:8000", api_js)
         self.assertIn("page=", api_js)
+        self.assertIn("/auth/register", api_js)
+        self.assertIn("registerRequest", api_js)
         self.assertIn("encodeURIComponent", combined_js)
         self.assertIn("seatdesk_token", app_js)
         self.assertEqual(len(re.findall(r'\btripListEl\.addEventListener\(\s*"click"', app_js)), 1)
         for dom_api in ("document.createElement", "appendChild", "textContent", "data-trip-id", "data-trip-page", "book-btn"):
             self.assertIn(dom_api, app_js)
+        reg_handler = app_js.split("registerForm.addEventListener", 1)[1].split("logoutBtn.addEventListener", 1)[0]
+        self.assertNotIn("clearStoredSession", reg_handler)
+        self.assertLess(reg_handler.index("result.status === 201"), reg_handler.index("localStorage.setItem(TOKEN_KEY"))
         self.assertRegex(
             app_js,
             r"fetch\(\s*buildTripsUrl\([^)]*\)\s*\)\s*\.then\(\s*res\s*=>\s*res\.json\(\)\s*\)",

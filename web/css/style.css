@@ -233,11 +233,24 @@ body {
   animation: cardEnter 0.44s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+.auth-card-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.35rem;
+}
+
 .login-card h2 {
   margin: 0 0 0.25rem;
   font-size: 1.32rem;
   font-weight: 700;
   letter-spacing: -0.025em;
+}
+
+.auth-card-header h2 {
+  margin: 0;
 }
 
 .login-subtitle {
@@ -250,6 +263,14 @@ body {
   display: flex;
   flex-direction: column;
   gap: 0.78rem;
+}
+
+.login-page-form.is-hidden {
+  display: none;
+}
+
+.login-page-form .field {
+  flex: 0 0 auto;
 }
 
 .login-submit-btn,
@@ -533,7 +554,8 @@ body {
   letter-spacing: -0.025em;
 }
 
-.studio-tabs {
+.studio-tabs,
+.auth-tabs {
   display: flex;
   gap: 0.45rem;
   flex-wrap: wrap;
@@ -543,10 +565,11 @@ body {
   border-radius: 9999px;
 }
 
-.studio-tab {
+.studio-tab,
+.auth-tab {
   border: none;
   background: transparent;
-  color: var(--muted);
+  color: #4b5563;
   font-size: 0.86rem;
   font-weight: 600;
   padding: 0.45rem 0.95rem;
@@ -555,7 +578,8 @@ body {
   transition: background-color 0.18s ease, color 0.18s ease;
 }
 
-.studio-tab.is-active {
+.studio-tab.is-active,
+.auth-tab.is-active {
   background-color: #ffffff;
   color: var(--ink);
   box-shadow: var(--shadow-sm);
