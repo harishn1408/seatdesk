@@ -1,5 +1,6 @@
 """SeatDesk FastAPI application covering Part B booking API and Part C search/timetable."""
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager
 import logging
 import threading
 import time
@@ -60,9 +61,25 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
 logger = logging.getLogger("seatdesk")
 
 ACTIVE_SEAT_STATUSES = ("held", "confirmed", "boarded", "completed")
-# shortcut: process-local lock only, upgrade to a DB row lock for multi-worker deployments
 _BOOKING_LOCK = threading.Lock()
 _ModelT = TypeVar("_ModelT", bound=Any)
+
+
+@contextmanager
+def _booking_tx(db: Session) -> Iterator[None]:
+    """Serialize booking writes across threads and across multi-worker database processes."""
+    is_sqlite = db.get_bind().dialect.name == "sqlite"
+    with _BOOKING_LOCK:
+        if is_sqlite:
+            # Clear any prior read snapshot from auth dependencies before acquiring SQLite's write lock.
+            if db.in_transaction():
+                db.rollback()
+            db.connection().exec_driver_sql("BEGIN IMMEDIATE")
+        try:
+            yield
+        except Exception:
+            db.rollback()
+            raise
 
 
 def _get_by_id_or_404(
@@ -71,15 +88,20 @@ def _get_by_id_or_404(
     row_id: int,
     detail: str,
     options: tuple[Any, ...] = (),
+    for_update: bool = False,
 ) -> _ModelT:
     """Fetch a row by positive 32-bit integer primary key or raise 404 before SQL execution."""
     if row_id < 1 or row_id > DB_INT_MAX:
         raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail=detail)
-    row = (
-        db.scalar(select(model).options(*options).where(model.id == row_id))
-        if options
-        else db.get(model, row_id)
-    )
+    if options or for_update:
+        stmt = select(model).where(model.id == row_id)
+        if options:
+            stmt = stmt.options(*options)
+        if for_update:
+            stmt = stmt.with_for_update()
+        row = db.scalar(stmt)
+    else:
+        row = db.get(model, row_id)
     if row is None:
         raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail=detail)
     return row
@@ -193,14 +215,15 @@ def _search_future_trips(
         stmt = stmt.where(func.lower(Route.destination) == destination_clean)
     if bus_type_clean:
         stmt = stmt.where(func.lower(Trip.bus_type) == bus_type_clean)
-    # Skip SQL upper-bound filter when extracted AI fare exceeds 32-bit SQL INTEGER ceiling.
+    # Skip SQL upper-bound filter when max_fare exceeds signed 32-bit SQL INTEGER ceiling.
     if max_fare is not None and max_fare <= DB_INT_MAX:
         stmt = stmt.where(Trip.fare_inr <= max_fare)
 
     total = int(db.scalar(select(func.count()).select_from(stmt.subquery())) or 0)
-    trips = db.scalars(
-        stmt.order_by(Trip.id.asc()).offset((page - 1) * limit).limit(limit)
-    ).all()
+    offset = (page - 1) * limit
+    if total == 0 or offset >= total or offset > DB_INT_MAX:
+        return total, []
+    trips = db.scalars(stmt.order_by(Trip.id.asc()).offset(offset).limit(limit)).all()
     booked_map = _booked_seats_by_trip(db, [trip.id for trip in trips])
     items = [_trip_to_out(trip, booked_map.get(trip.id, 0)) for trip in trips]
     return total, items
@@ -257,8 +280,8 @@ def list_trips(
     origin: str | None = None,
     destination: str | None = None,
     bus_type: str | None = None,
-    max_fare: int | None = Query(default=None, gt=0, le=DB_INT_MAX),
-    page: int = Query(default=1, ge=1, le=DB_INT_MAX // 50),
+    max_fare: int | None = Query(default=None, gt=0),
+    page: int = Query(default=1, ge=1),
     limit: int = Query(default=10, ge=1, le=50),
     db: Session = Depends(get_db),
 ) -> TripPage:
@@ -280,8 +303,9 @@ def create_booking(
     current_user: User = Depends(require_roles("passenger")),
     db: Session = Depends(get_db),
 ) -> Booking:
-    with _BOOKING_LOCK:
-        trip = _get_by_id_or_404(db, Trip, payload.trip_id, "Trip not found")
+    passenger_id = current_user.id
+    with _booking_tx(db):
+        trip = _get_by_id_or_404(db, Trip, payload.trip_id, "Trip not found", for_update=True)
         if trip.departure_at < DESK_NOW:
             raise HTTPException(status_code=http_status.HTTP_400_BAD_REQUEST, detail="Trip has already departed")
 
@@ -295,7 +319,7 @@ def create_booking(
 
         booking = Booking(
             trip_id=trip.id,
-            passenger_id=current_user.id,
+            passenger_id=passenger_id,
             seats=payload.seats,
             amount_inr=payload.seats * trip.fare_inr,
             status="held",
@@ -319,7 +343,7 @@ def create_booking(
 @app.get("/bookings", response_model=BookingPage)
 def list_bookings(
     status: str | None = None,
-    page: int = Query(default=1, ge=1, le=DB_INT_MAX // 50),
+    page: int = Query(default=1, ge=1),
     limit: int = Query(default=10, ge=1, le=50),
     current_user: User = Depends(require_roles("passenger", "operator")),
     db: Session = Depends(get_db),
@@ -332,9 +356,10 @@ def list_bookings(
         stmt = stmt.where(Booking.status == status_clean)
 
     total = int(db.scalar(select(func.count()).select_from(stmt.subquery())) or 0)
-    items = db.scalars(
-        stmt.order_by(Booking.id.asc()).offset((page - 1) * limit).limit(limit)
-    ).all()
+    offset = (page - 1) * limit
+    if total == 0 or offset >= total or offset > DB_INT_MAX:
+        return BookingPage(items=[], total=total, page=page, limit=limit)
+    items = db.scalars(stmt.order_by(Booking.id.asc()).offset(offset).limit(limit)).all()
     return BookingPage(items=items, total=total, page=page, limit=limit)
 
 
@@ -342,10 +367,9 @@ def _get_owned_booking(
     db: Session,
     booking_id: int,
     passenger_id: int,
-    with_trip: bool = False,
+    for_update: bool = False,
 ) -> Booking:
-    options = (joinedload(Booking.trip),) if with_trip else ()
-    booking = _get_by_id_or_404(db, Booking, booking_id, "Booking not found", options=options)
+    booking = _get_by_id_or_404(db, Booking, booking_id, "Booking not found", for_update=for_update)
     if booking.passenger_id != passenger_id:
         raise HTTPException(status_code=http_status.HTTP_403_FORBIDDEN, detail="Not your booking")
     return booking
@@ -357,8 +381,9 @@ def pay_booking(
     current_user: User = Depends(require_roles("passenger")),
     db: Session = Depends(get_db),
 ) -> Booking:
-    with _BOOKING_LOCK:
-        booking = _get_owned_booking(db, booking_id, current_user.id)
+    passenger_id = current_user.id
+    with _booking_tx(db):
+        booking = _get_owned_booking(db, booking_id, passenger_id, for_update=True)
         if booking.status != "held":
             raise HTTPException(status_code=http_status.HTTP_400_BAD_REQUEST, detail="Only held bookings can be paid")
 
@@ -376,8 +401,8 @@ def update_booking_status(
     _current_user: User = Depends(require_roles("operator", "conductor")),
     db: Session = Depends(get_db),
 ) -> Booking:
-    with _BOOKING_LOCK:
-        booking = _get_by_id_or_404(db, Booking, booking_id, "Booking not found")
+    with _booking_tx(db):
+        booking = _get_by_id_or_404(db, Booking, booking_id, "Booking not found", for_update=True)
         if (booking.status, payload.status) not in ALLOWED_STATUS_MOVES:
             raise HTTPException(
                 status_code=http_status.HTTP_400_BAD_REQUEST,
@@ -396,14 +421,18 @@ def cancel_booking(
     current_user: User = Depends(require_roles("passenger")),
     db: Session = Depends(get_db),
 ) -> CancelResponse:
-    with _BOOKING_LOCK:
-        booking = _get_owned_booking(db, booking_id, current_user.id, with_trip=True)
+    passenger_id = current_user.id
+    with _booking_tx(db):
+        booking = _get_owned_booking(db, booking_id, passenger_id, for_update=True)
         if booking.status not in ("held", "confirmed"):
             raise HTTPException(status_code=http_status.HTTP_400_BAD_REQUEST, detail="Booking cannot be cancelled")
 
         refund_inr = 0
         if booking.status == "confirmed":
-            hours = hours_until(booking.trip.departure_at, DESK_NOW)
+            trip = db.get(Trip, booking.trip_id)
+            if trip is None:
+                raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail="Trip not found")
+            hours = hours_until(trip.departure_at, DESK_NOW)
             pct = 90 if hours >= 24 else (50 if hours >= 12 else 0)
             refund_inr = booking.amount_inr * pct // 100
             if refund_inr > 0:
@@ -467,11 +496,12 @@ def release_stale_holds(
     _current_user: User = Depends(require_roles("operator")),
     db: Session = Depends(get_db),
 ) -> ReleaseHoldsResponse:
-    with _BOOKING_LOCK:
+    with _booking_tx(db):
         stale_bookings = db.scalars(
             select(Booking)
             .where(Booking.status == "held", Booking.created_at < STALE_HOLD_CUTOFF)
             .order_by(Booking.id.asc())
+            .with_for_update()
         ).all()
         released_ids = [booking.id for booking in stale_bookings]
         for booking in stale_bookings:

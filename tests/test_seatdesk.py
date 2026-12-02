@@ -3,6 +3,7 @@ import concurrent.futures
 from datetime import datetime, timedelta, timezone
 import os
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import types
@@ -175,14 +176,28 @@ class TestSeatDesk(unittest.TestCase):
             (client.post(f"/bookings/{huge}/cancel", headers=headers), 404),
             (client.patch(f"/bookings/{huge}/status", json={"status": "boarded"}, headers=cond_headers), 404),
             (client.get(f"/routes/{huge}/timetable", params={"operator_a": "A", "operator_b": "B"}), 404),
-            (client.get("/trips", params={"max_fare": huge}), 422),
-            (client.get("/trips", params={"page": huge}), 422),
-            (client.get("/bookings", params={"page": huge}, headers=headers), 422),
             (client.post("/ai/search", json={"query": f"Pune to Goa under {huge}"}), 200),
             (client.get("/auth/me", headers={"Authorization": f"Bearer {huge_sub}"}), 401),
         ]
         for resp, expected_status in cases:
             self.assertEqual(resp.status_code, expected_status, resp.text)
+
+        trips_huge_fare = client.get("/trips", params={"max_fare": huge})
+        self.assertEqual(trips_huge_fare.status_code, 200)
+        self.assertEqual(trips_huge_fare.json()["total"], 40)
+        self.assertEqual(len(trips_huge_fare.json()["items"]), 10)
+
+        trips_huge_page = client.get("/trips", params={"page": huge})
+        self.assertEqual(trips_huge_page.status_code, 200)
+        self.assertEqual(trips_huge_page.json()["total"], 40)
+        self.assertEqual(trips_huge_page.json()["items"], [])
+        self.assertEqual(trips_huge_page.json()["page"], huge)
+
+        bookings_huge_page = client.get("/bookings", params={"page": huge}, headers=headers)
+        self.assertEqual(bookings_huge_page.status_code, 200)
+        self.assertEqual(bookings_huge_page.json()["items"], [])
+        self.assertEqual(bookings_huge_page.json()["page"], huge)
+        self.assertGreaterEqual(bookings_huge_page.json()["total"], 10)
 
     def test_register_length_bounds_and_concurrent_duplicate(self):
         long_email = client.post(
@@ -363,6 +378,91 @@ class TestSeatDeskCheckpoints(unittest.TestCase):
             resp = client.post("/ai/search", json={"query": "Pune to Goa"})
         self.assertEqual(resp.status_code, 502)
         self.assertIn("Gemini request failed", resp.json()["detail"])
+
+    def test_multiprocess_booking_capacity_and_pg_locks(self):
+        from sqlalchemy.dialects import postgresql
+
+        pg_sql = str(
+            select(main.Trip).where(main.Trip.id == 15).with_for_update().compile(dialect=postgresql.dialect())
+        )
+        self.assertIn("FOR UPDATE", pg_sql)
+
+        mp_db = Path(_TMP_DIR.name) / "mp_race.db"
+        mp_log = Path(_TMP_DIR.name) / "mp_notifications.log"
+        go_file = Path(_TMP_DIR.name) / "mp_go"
+        mp_env = dict(os.environ)
+        mp_env["DATABASE_URL"] = f"sqlite:///{mp_db}"
+        mp_env["JWT_SECRET"] = security.JWT_SECRET
+
+        subprocess.run(
+            [sys.executable, "-c", "from load_seed import load; import db; load(); db.engine.dispose()"],
+            cwd=str(ROOT_DIR),
+            env=mp_env,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+
+        token = security.create_access_token(5, "passenger")
+        worker_code = (
+            "from pathlib import Path; import sys, time; "
+            "from fastapi.testclient import TestClient; "
+            "import db, main; "
+            "main.NOTIFICATION_LOG = Path(sys.argv[1]); "
+            "c = TestClient(main.app); "
+            "Path(sys.argv[2]).write_text('1'); "
+            "go = Path(sys.argv[3]); "
+            "\nwhile not go.exists():\n    time.sleep(0.01)\n"
+            "r = c.post('/bookings', json={'trip_id': 15, 'seats': 6}, "
+            "headers={'Authorization': 'Bearer ' + sys.argv[4]}); "
+            "print(r.status_code); "
+            "db.engine.dispose()"
+        )
+        procs = []
+        ready_files = [Path(_TMP_DIR.name) / f"mp_ready_{i}" for i in range(5)]
+        for rf in ready_files:
+            procs.append(
+                subprocess.Popen(
+                    [sys.executable, "-c", worker_code, str(mp_log), str(rf), str(go_file), token],
+                    cwd=str(ROOT_DIR),
+                    env=mp_env,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                )
+            )
+
+        import time
+
+        deadline = time.monotonic() + 20.0
+        while not all(rf.exists() for rf in ready_files):
+            if time.monotonic() > deadline:
+                for p in procs:
+                    p.kill()
+                self.fail("Timed out waiting for worker subprocesses")
+            time.sleep(0.02)
+        go_file.write_text("go")
+
+        with sqlite3.connect(mp_db) as con:
+            total_seats, initial_used = con.execute(
+                "SELECT t.total_seats, COALESCE(SUM(CASE WHEN b.status != 'cancelled' THEN b.seats ELSE 0 END), 0) "
+                "FROM trips t LEFT JOIN bookings b ON b.trip_id = t.id WHERE t.id = 15 GROUP BY t.id"
+            ).fetchone()
+        expected_wins = min(5, (total_seats - initial_used) // 6)
+
+        codes = []
+        for p in procs:
+            out, err = p.communicate(timeout=30)
+            self.assertEqual(p.returncode, 0, err)
+            codes.append(int(out.strip().splitlines()[-1]))
+        self.assertEqual(sorted(codes), [201] * expected_wins + [400] * (5 - expected_wins))
+
+        with sqlite3.connect(mp_db) as con:
+            active_seats = con.execute(
+                "SELECT COALESCE(SUM(seats), 0) FROM bookings WHERE trip_id = 15 AND status != 'cancelled'"
+            ).fetchone()[0]
+        self.assertEqual(active_seats, initial_used + expected_wins * 6)
+        self.assertLessEqual(active_seats, total_seats)
 
 
 if __name__ == "__main__":

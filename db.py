@@ -16,7 +16,7 @@ DB_INT_MAX = 2_147_483_647
 
 engine = create_engine(
     DATABASE_URL,
-    connect_args={"check_same_thread": False} if IS_SQLITE else {},
+    connect_args={"check_same_thread": False, "timeout": 30.0} if IS_SQLITE else {},
 )
 
 if IS_SQLITE:
@@ -24,6 +24,7 @@ if IS_SQLITE:
     def _set_sqlite_pragma(dbapi_connection: Any, _connection_record: Any) -> None:
         cursor = dbapi_connection.cursor()
         cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.execute("PRAGMA busy_timeout=30000")
         cursor.close()
 
 
