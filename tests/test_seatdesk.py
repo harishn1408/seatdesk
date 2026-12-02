@@ -362,8 +362,11 @@ class TestSeatDeskCheckpoints(unittest.TestCase):
         self.assertEqual(repeat.status_code, 400)
 
     def test_gemini_mode_error_maps_to_502(self):
+        seen_models: list[object] = []
+
         class _FakeModels:
-            def generate_content(self, **_kwargs: object) -> object:
+            def generate_content(self, **kwargs: object) -> object:
+                seen_models.append(kwargs.get("model"))
                 raise RuntimeError("simulated Gemini outage")
 
         class _FakeClient:
@@ -385,7 +388,8 @@ class TestSeatDeskCheckpoints(unittest.TestCase):
         self.assertTrue(any("simulated Gemini outage" in msg for msg in gem_logs.output))
 
         class _NullModels:
-            def generate_content(self, **_kwargs: object) -> object:
+            def generate_content(self, **kwargs: object) -> object:
+                seen_models.append(kwargs.get("model"))
                 return types.SimpleNamespace(
                     text='{"origin": null, "destination": null, "max_fare_inr": null, "bus_type": null}'
                 )
@@ -403,6 +407,7 @@ class TestSeatDeskCheckpoints(unittest.TestCase):
             null_resp = client.post("/ai/search", json={"query": "hello there"})
         self.assertEqual(null_resp.status_code, 502)
         self.assertEqual(null_resp.json()["detail"], "Could not understand trip search query")
+        self.assertEqual(seen_models, ["gemini-3.5-flash-lite", "gemini-3.5-flash-lite"])
 
     def test_multiprocess_booking_capacity_and_pg_locks(self):
         from sqlalchemy.dialects import postgresql

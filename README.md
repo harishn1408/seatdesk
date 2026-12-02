@@ -49,7 +49,7 @@ Open `http://localhost:5500` in your browser (API docs are available at `http://
 
 ### Switching to optional hosted PostgreSQL or Gemini
 
-- **PostgreSQL**: Set `DATABASE_URL=postgresql+psycopg://<user>:<password>@<host>:5432/<db>` (with `psycopg[binary]` or `psycopg2-binary` installed). Because seeded rows insert explicit primary-key `id` values, PostgreSQL identity sequences must be synced after seeding; `load_seed.py` executes `SELECT setval(pg_get_serial_sequence('<table>', 'id'), COALESCE((SELECT MAX(id) FROM <table>), 1))` for all five tables automatically when `engine.dialect.name == "postgresql"`.
+- **PostgreSQL**: Set `DATABASE_URL=postgresql+psycopg://<user>:<password>@<host>:5432/<db>` (with `psycopg[binary]` or `psycopg2-binary` installed) and replace `.env.example`'s `JWT_SECRET` with a private random secret of at least 32 characters (non-SQLite startups reject the example dev secret and shorter values with `RuntimeError`). Because seeded rows insert explicit primary-key `id` values, PostgreSQL identity sequences must be synced after seeding; `load_seed.py` executes `SELECT setval(pg_get_serial_sequence('<table>', 'id'), COALESCE((SELECT MAX(id) FROM <table>), 1))` for all five tables automatically when `engine.dialect.name == "postgresql"`.
 - **Gemini**: Install `google-genai`, set `LLM_MODE=gemini`, and set `GEMINI_API_KEY` in `.env` (never commit `.env`).
 
 ## Endpoint table

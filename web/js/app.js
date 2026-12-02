@@ -56,6 +56,12 @@ function clearStoredSession() {
   updateSessionIndicator("Not signed in");
 }
 
+function clearIfUnauthorized(status) {
+  if (status === 401) {
+    clearStoredSession();
+  }
+}
+
 function setMessage(text) {
   messageEl.textContent = text;
   messageEl.classList.remove("is-updated");
@@ -237,7 +243,8 @@ tripListEl.addEventListener("click", event => {
         setMessage(`Seat held: booking #${result.data.id}, INR ${result.data.amount_inr}`);
         loadTrips(false);
       } else {
-        const detail = extractDetail(result.data, "");
+        clearIfUnauthorized(result.status);
+        const detail = extractDetail(result.data, result.status === 401 ? "Session expired" : "");
         if (detail) {
           setMessage(detail);
         }
@@ -386,6 +393,7 @@ aiResultsEl.addEventListener("click", event => {
         }
         loadTrips(false);
       } else {
+        clearIfUnauthorized(res.status);
         showStudioDetail(res.data, "Could not create booking");
       }
     })
@@ -594,9 +602,7 @@ function loadRoleDesk(showMessage = true) {
   fetchMe(token)
     .then(meRes => {
       if (meRes.status !== 200) {
-        if (meRes.status === 401) {
-          clearStoredSession();
-        }
+        clearIfUnauthorized(meRes.status);
         showStudioDetail(meRes.data, "Session invalid");
         return;
       }
@@ -610,6 +616,7 @@ function loadRoleDesk(showMessage = true) {
       if (user.role === "passenger") {
         return fetchBookings(token, deskBookingsPage, DESK_BOOKINGS_LIMIT).then(bRes => {
           if (bRes.status !== 200 || !Array.isArray(bRes.data.items)) {
+            clearIfUnauthorized(bRes.status);
             showStudioDetail(bRes.data, "Could not load bookings");
             return;
           }
@@ -692,6 +699,8 @@ function loadRoleDesk(showMessage = true) {
           if (bRes.status === 200 && Array.isArray(bRes.data.items)) {
             renderPaginatedBookings(bRes.data, user.role, deskBookingsPage);
           }
+          clearIfUnauthorized(sumRes.status);
+          clearIfUnauthorized(bRes.status);
           if (sumRes.status !== 200) {
             showStudioDetail(sumRes.data, "Could not load operator summary");
           } else if (bRes.status !== 200) {
@@ -720,6 +729,7 @@ function runDeskRequest(btn, makeRequest, onSuccess, fallback) {
       if (res.status === 200) {
         onSuccess(res);
       } else {
+        clearIfUnauthorized(res.status);
         showStudioDetail(res.data, fallback);
       }
     })
