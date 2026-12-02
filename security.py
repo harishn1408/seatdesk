@@ -90,9 +90,18 @@ def get_current_user(
     except (InvalidTokenError, KeyError, TypeError) as exc:
         raise unauthorized from exc
 
-    if not isinstance(sub, str) or not sub.isascii() or not sub.isdigit() or sub.startswith("0"):
+    if (
+        not isinstance(sub, str)
+        or not sub.isascii()
+        or not sub.isdigit()
+        or sub.startswith("0")
+        or len(sub) > len(str(DB_INT_MAX))
+    ):
         raise unauthorized
-    user_id = int(sub)
+    try:
+        user_id = int(sub)
+    except ValueError as exc:
+        raise unauthorized from exc
     if user_id < 1 or user_id > DB_INT_MAX:
         raise unauthorized
     user = db.get(User, user_id)

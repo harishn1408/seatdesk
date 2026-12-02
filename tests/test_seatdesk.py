@@ -248,6 +248,8 @@ class TestSeatDesk(unittest.TestCase):
             {"sub": "05", "role": "passenger", "exp": future_exp},
             {"sub": " 5 ", "role": "passenger", "exp": future_exp},
             {"sub": "0", "role": "passenger", "exp": future_exp},
+            {"sub": "1" + "0" * len(str(security.DB_INT_MAX)), "role": "passenger", "exp": future_exp},
+            {"sub": "1" + "0" * 5000, "role": "passenger", "exp": future_exp},
             {"sub": "5", "role": "passenger"},
             {"role": "passenger", "exp": future_exp},
         ):
