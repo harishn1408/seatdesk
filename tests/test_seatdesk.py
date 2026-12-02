@@ -3,6 +3,7 @@ import concurrent.futures
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
+import json
 import os
 import re
 import shutil
@@ -124,6 +125,31 @@ class TestSeatDesk(unittest.TestCase):
             json={"email": "nul\x00@mail.test", "password": "secret"},
         )
         self.assertEqual(nul_login.status_code, 422)
+
+    def test_non_finite_json_inputs_return_422(self):
+        auth_headers = {"Authorization": "Bearer " + self._token}
+
+        def _reject_constant(token: str) -> None:
+            raise ValueError(f"Non-standard JSON constant: {token}")
+
+        cases = [
+            ("/auth/login", {}, b'{"email": NaN, "password": "x"}'),
+            ("/auth/login", {}, b'{"email": "a@mail.test", "password": 1e400}'),
+            ("/auth/login", {}, b'{"email": "\\ud800", "password": NaN}'),
+            ("/auth/register", {}, b'{"email": "a@mail.test", "password": "Password123", "full_name": -Infinity}'),
+            ("/ai/search", {}, b'{"query": NaN}'),
+            ("/bookings", auth_headers, b'{"trip_id": 22, "seats": NaN}'),
+            ("/bookings", auth_headers, b'{"trip_id": 22, "seats": Infinity}'),
+        ]
+        for path, extra_headers, raw_body in cases:
+            resp = client.post(
+                path,
+                content=raw_body,
+                headers={"Content-Type": "application/json", **extra_headers},
+            )
+            self.assertEqual(resp.status_code, 422, f"{path}: {resp.text}")
+            parsed = json.loads(resp.text, parse_constant=_reject_constant)
+            self.assertIsInstance(parsed.get("detail"), list)
 
     def test_cosine_similarity_length_mismatch(self):
         with self.assertRaises(ValueError):
@@ -934,6 +960,37 @@ vm.runInContext(apiCode + "\n" + appCode, ctx);
   });
   await flush();
   assert(textTree(elementsById["desk-content"]).includes("#502"));
+
+  // Signing out while login or registration is pending ignores late auth completion
+  elementsById["email"].value = "aarav@mail.test";
+  elementsById["password"].value = "SeatDesk@2026";
+  elementsById["login-form"].dispatch("submit");
+  assert.strictEqual(elementsById["login-form"]._submitBtn.disabled, true);
+  const pendingLogin = pending.shift();
+  elementsById["logout-btn"].dispatch("click");
+  assert.strictEqual(store.seatdesk_token, undefined);
+  assert.strictEqual(elementsById["session-status"].textContent, "Not signed in");
+  assert.strictEqual(elementsById["message"].textContent, "Signed out");
+  pendingLogin.resolve(200, { access_token: "aarav-token", token_type: "bearer" });
+  await flush();
+  assert.strictEqual(store.seatdesk_token, undefined);
+  assert.strictEqual(elementsById["session-status"].textContent, "Not signed in");
+  assert.strictEqual(elementsById["message"].textContent, "Signed out");
+  assert.strictEqual(elementsById["login-form"]._submitBtn.disabled, false);
+
+  elementsById["register-name"].value = "Mira Nair";
+  elementsById["register-email"].value = "mira@mail.test";
+  elementsById["register-password"].value = "SeatDesk@2026";
+  elementsById["register-form"].dispatch("submit");
+  assert.strictEqual(elementsById["register-form"]._submitBtn.disabled, true);
+  const pendingRegister = pending.shift();
+  elementsById["logout-btn"].dispatch("click");
+  pendingRegister.resolve(201, { access_token: "mira-token", token_type: "bearer" });
+  await flush();
+  assert.strictEqual(store.seatdesk_token, undefined);
+  assert.strictEqual(elementsById["session-status"].textContent, "Not signed in");
+  assert.strictEqual(elementsById["message"].textContent, "Signed out");
+  assert.strictEqual(elementsById["register-form"]._submitBtn.disabled, false);
 })().catch(err => {
   console.error(err);
   process.exit(1);

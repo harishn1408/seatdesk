@@ -313,12 +313,16 @@ loginForm.addEventListener("submit", event => {
   }
   const email = emailInput.value.trim();
   const password = passwordInput.value;
+  const submitSessionSeq = sessionSeq;
   if (submitBtn) {
     submitBtn.disabled = true;
   }
 
   loginRequest(email, password)
     .then(result => {
+      if (submitSessionSeq !== sessionSeq) {
+        return;
+      }
       if (result.status === 200 && result.data.access_token) {
         clearStoredSession();
         localStorage.setItem(TOKEN_KEY, result.data.access_token);
@@ -330,6 +334,9 @@ loginForm.addEventListener("submit", event => {
       }
     })
     .catch(() => {
+      if (submitSessionSeq !== sessionSeq) {
+        return;
+      }
       setMessage("Could not reach SeatDesk");
     })
     .finally(() => {
@@ -349,12 +356,16 @@ if (registerForm) {
     const fullName = registerNameInput.value.trim();
     const email = registerEmailInput.value.trim().toLowerCase();
     const password = registerPasswordInput.value;
+    const submitSessionSeq = sessionSeq;
     if (submitBtn) {
       submitBtn.disabled = true;
     }
 
     registerRequest(email, password, fullName)
       .then(result => {
+        if (submitSessionSeq !== sessionSeq) {
+          return;
+        }
         if (result.status === 201 && result.data.access_token) {
           sessionSeq += 1;
           roleDeskSeq += 1;
@@ -370,6 +381,9 @@ if (registerForm) {
         }
       })
       .catch(() => {
+        if (submitSessionSeq !== sessionSeq) {
+          return;
+        }
         setMessage("Could not reach SeatDesk");
       })
       .finally(() => {

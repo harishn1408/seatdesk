@@ -3,6 +3,7 @@ from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 import json
 import logging
+import math
 import threading
 import time
 from datetime import datetime, timedelta
@@ -146,8 +147,11 @@ app = FastAPI(title="SeatDesk API", version="1.0.0")
 
 @app.exception_handler(RequestValidationError)
 async def validation_exception_handler(_request: Request, exc: RequestValidationError) -> Response:
-    """Return 422 JSON even when invalid inputs contain lone UTF-16 surrogates."""
-    content = jsonable_encoder({"detail": exc.errors()})
+    """Return 422 JSON even when invalid inputs contain lone UTF-16 surrogates or non-finite floats."""
+    content = jsonable_encoder(
+        {"detail": exc.errors()},
+        custom_encoder={float: lambda value: value if math.isfinite(value) else str(value)},
+    )
     try:
         return JSONResponse(status_code=422, content=content)
     except UnicodeEncodeError:
