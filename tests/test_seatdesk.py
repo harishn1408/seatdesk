@@ -514,6 +514,37 @@ class TestSeatDeskCheckpoints(unittest.TestCase):
             self.assertEqual(snap["revenue_inr"] - base_rev, paid_now * 280)
             self.assertEqual(counts["confirmed"] + counts["held"], base_confirmed + base_held + 4)
 
+    def test_unhandled_error_timing_log_and_large_sqlite_fare_filter(self):
+        with self.assertLogs("seatdesk", level="INFO") as logs:
+            with patch.object(main, "_search_future_trips", side_effect=RuntimeError("boom")):
+                err_resp = client.get("/trips", headers={"Origin": "http://localhost:5500"})
+        self.assertEqual(err_resp.status_code, 500)
+        self.assertIn("x-process-time", err_resp.headers)
+        self.assertEqual(err_resp.headers.get("access-control-allow-origin"), "http://localhost:5500")
+        self.assertTrue(any("GET /trips -> 500" in line for line in logs.output), logs.output)
+
+        lz_resp = client.get("/trips", params={"origin": "Pune", "destination": "Goa", "max_fare": "0800"})
+        self.assertEqual(lz_resp.status_code, 200)
+        self.assertEqual([item["id"] for item in lz_resp.json()["items"]], [42, 43])
+
+        db_path = Path(_TMP_DIR.name) / "test_seatdesk.db"
+        with closing(sqlite3.connect(db_path)) as con:
+            con.execute(
+                "INSERT INTO trips (id, route_id, operator, departure_at, bus_type, fare_inr, total_seats) "
+                "VALUES (901, 1, 'Highway Kings', '2026-12-03 12:00:00', 'AC Sleeper', 3000000000, 30)"
+            )
+            con.execute(
+                "INSERT INTO trips (id, route_id, operator, departure_at, bus_type, fare_inr, total_seats) "
+                "VALUES (902, 1, 'Highway Kings', '2026-12-03 13:00:00', 'AC Sleeper', 4000000000, 30)"
+            )
+            con.commit()
+
+        filtered = client.get("/trips", params={"max_fare": 3_500_000_000, "limit": 50})
+        self.assertEqual(filtered.status_code, 200)
+        ids = {item["id"] for item in filtered.json()["items"]}
+        self.assertIn(901, ids)
+        self.assertNotIn(902, ids)
+
 
 if __name__ == "__main__":
     unittest.main()

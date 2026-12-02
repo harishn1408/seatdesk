@@ -121,7 +121,7 @@ function loadTrips(updateMessage) {
     origin = originInput.value.trim();
     destination = destinationInput.value.trim();
     maxFare = maxFareInput.value.trim();
-    if (maxFare !== "" && !/^[1-9]\d*$/.test(maxFare)) {
+    if (maxFare !== "" && !/^0*[1-9]\d*$/.test(maxFare)) {
       setMessage("Max fare must be a positive whole number");
       return;
     }

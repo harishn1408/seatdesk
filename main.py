@@ -19,13 +19,14 @@ from fastapi import (
     status as http_status,
 )
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import PlainTextResponse
 from sqlalchemy import case, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
 from advisories import ADVISORIES
 from algo import cosine_similarity, merge_sorted
-from db import DB_INT_MAX, get_db
+from db import DB_INT_MAX, SQLITE_INT_MAX, get_db
 from llm_client import LLMParseError, extract_trip_query
 from mock_llm import mock_embed
 from models import Booking, LedgerEntry, Route, Trip, User
@@ -144,10 +145,18 @@ async def process_time_middleware(
     call_next: Callable[[Request], Awaitable[Response]],
 ) -> Response:
     start = time.perf_counter()
-    response = await call_next(request)
-    elapsed = time.perf_counter() - start
-    response.headers["X-Process-Time"] = f"{elapsed:.6f}"
-    logger.info("%s %s -> %s (%.6fs)", request.method, request.url.path, response.status_code, elapsed)
+    response: Response | None = None
+    try:
+        response = await call_next(request)
+    except Exception:
+        logger.exception("Unhandled error during %s %s", request.method, request.url.path)
+        response = PlainTextResponse("Internal Server Error", status_code=500)
+    finally:
+        elapsed = time.perf_counter() - start
+        status_code = response.status_code if response is not None else 500
+        if response is not None:
+            response.headers["X-Process-Time"] = f"{elapsed:.6f}"
+        logger.info("%s %s -> %s (%.6fs)", request.method, request.url.path, status_code, elapsed)
     return response
 
 
@@ -231,8 +240,8 @@ def _search_future_trips(
         stmt = stmt.where(func.lower(Route.destination) == destination_clean)
     if bus_type_clean:
         stmt = stmt.where(func.lower(Trip.bus_type) == bus_type_clean)
-    # Skip SQL upper-bound filter when max_fare exceeds signed 32-bit SQL INTEGER ceiling.
-    if max_fare is not None and max_fare <= DB_INT_MAX:
+    fare_ceiling = SQLITE_INT_MAX if db.get_bind().dialect.name == "sqlite" else DB_INT_MAX
+    if max_fare is not None and max_fare <= fare_ceiling:
         stmt = stmt.where(Trip.fare_inr <= max_fare)
 
     total = int(db.scalar(select(func.count()).select_from(stmt.subquery())) or 0)
