@@ -39,19 +39,22 @@ def extract_trip_query(text: str) -> TripQuery:
         except ImportError as exc:
             raise LLMParseError("google-genai package is not installed") from exc
 
-        client = genai.Client(api_key=api_key)
-        response = client.models.generate_content(
-            model="gemini-2.5-flash",
-            contents=text,
-            config=types.GenerateContentConfig(
-                response_mime_type="application/json",
-                response_schema=TripQuery,
-                system_instruction=(
-                    "Extract origin, destination, max_fare_inr, and bus_type "
-                    "(AC Sleeper, AC Seater, or Non-AC Seater) from the request."
+        try:
+            client = genai.Client(api_key=api_key)
+            response = client.models.generate_content(
+                model="gemini-2.5-flash",
+                contents=text,
+                config=types.GenerateContentConfig(
+                    response_mime_type="application/json",
+                    response_schema=TripQuery,
+                    system_instruction=(
+                        "Extract origin, destination, max_fare_inr, and bus_type "
+                        "(AC Sleeper, AC Seater, or Non-AC Seater) from the request."
+                    ),
                 ),
-            ),
-        )
+            )
+        except Exception as exc:
+            raise LLMParseError(f"Gemini request failed: {exc}") from exc
         return _validate_trip_query_json(getattr(response, "text", None) or "", "Gemini")
 
     raise LLMParseError(f"Unsupported LLM_MODE: {mode}")

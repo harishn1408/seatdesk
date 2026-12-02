@@ -58,7 +58,9 @@ class Booking(Base):
     passenger_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False, index=True)
     seats: Mapped[int] = mapped_column(Integer, nullable=False)
     amount_inr: Mapped[int] = mapped_column(Integer, nullable=False)
-    status: Mapped[str] = mapped_column(String(20), nullable=False, default="held", index=True)
+    status: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="held", server_default="held", index=True
+    )
     created_at: Mapped[str] = mapped_column(String(19), nullable=False, index=True)
 
     trip: Mapped["Trip"] = relationship("Trip")

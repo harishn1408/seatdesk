@@ -214,7 +214,9 @@ C1 Algorithms:
   merge_sorted([360, 540, 1320], [375, 540, 900]) -> [360, 375, 540, 540, 900, 1320]
   merge_sorted([], [5]) -> [5]
   merge_sorted([(1, 'a'), (2, 'a')], [(1, 'b'), (2, 'b')], key=lambda t: t[0]) -> [(1, 'a'), (1, 'b'), (2, 'a'), (2, 'b')]
+  second_highest_fare([920, 700, 920, 690, 700]) -> 700 | ([500, 500]) -> None | ([]) -> None
   second_highest_fare(seed fares) -> 1500 (max=1530)
+  duplicate_bookings([{'passenger_id': 1, 'trip_id': 2}, {'passenger_id': 1, 'trip_id': 2}, {'passenger_id': 1, 'trip_id': 2}, {'passenger_id': 3, 'trip_id': 2}]) -> [(1, 2)]
   duplicate_bookings(seed bookings) -> [(6, 15), (15, 48), (18, 47), (20, 43)]
   pairs_for_budget(1000) -> [(0, 25), (2, 24), (23, 42), (27, 42)] | nested_cmp=1225, hashed_lookups=50
   pairs_for_budget(1500) -> [(0, 34), (2, 33), (17, 29), (20, 30), (20, 43), (25, 40), (35, 45), (35, 47), (42, 44), (45, 46), (46, 47)] | nested_cmp=1225, hashed_lookups=50

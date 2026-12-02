@@ -2,9 +2,12 @@
 import concurrent.futures
 from datetime import datetime, timedelta, timezone
 import os
+import sqlite3
 import sys
 import tempfile
+import types
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 import jwt
@@ -259,6 +262,107 @@ class TestSeatDesk(unittest.TestCase):
         self.assertAlmostEqual(cosine_similarity([0, 0], [1, 1]), 0.0, places=9)
         self.assertAlmostEqual(cosine_similarity([1, 2, 3], [2, 4, 6]), 1.0, places=9)
         self.assertAlmostEqual(cosine_similarity([1, 1, 0], [1, 0, 1]), 0.5, places=9)
+
+
+class TestSeatDeskCheckpoints(unittest.TestCase):
+    @classmethod
+    def tearDownClass(cls) -> None:
+        load()
+        super().tearDownClass()
+
+    def setUp(self) -> None:
+        load()
+
+    def _login_headers(self, email: str) -> dict[str, str]:
+        resp = client.post("/auth/login", json={"email": email, "password": "SeatDesk@2026"})
+        self.assertEqual(resp.status_code, 200, resp.text)
+        return {"Authorization": "Bearer " + resp.json()["access_token"]}
+
+    def test_sql_reports_r1_to_r5_and_booking_default(self):
+        sqls = [s.strip() for s in (ROOT_DIR / "sql" / "reports.sql").read_text(encoding="utf-8").split(";") if s.strip()]
+        self.assertEqual(len(sqls), 5)
+        db_path = Path(_TMP_DIR.name) / "test_seatdesk.db"
+        with sqlite3.connect(db_path) as con:
+            rows_by_query = [con.execute(stmt).fetchall() for stmt in sqls]
+            booking_cols = con.execute("PRAGMA table_info(bookings)").fetchall()
+        self.assertEqual(len(rows_by_query[0]), 10)
+        self.assertIn(("Goa", "Mumbai", 16, 38, 37440), rows_by_query[0])
+        self.assertEqual(set(rows_by_query[1]), {("AC Seater", 67750), ("AC Sleeper", 70000)})
+        self.assertEqual(
+            set(rows_by_query[2]),
+            {
+                (13, "Bengaluru", "Hyderabad", 0),
+                (17, "Hyderabad", "Bengaluru", 0),
+                (20, "Hyderabad", "Bengaluru", 0),
+                (50, "Hyderabad", "Pune", 0),
+            },
+        )
+        self.assertEqual({row[0] for row in rows_by_query[3]}, {8, 11, 14, 25, 28, 58, 63, 78, 104, 105, 106, 107})
+        self.assertEqual(set(rows_by_query[4]), {("charge", 90, 195670), ("refund", 12, 12965)})
+        status_col = next(col for col in booking_cols if col[1] == "status")
+        self.assertIn("held", str(status_col[4]))
+
+    def test_operator_summary_and_release_stale_holds(self):
+        ops_headers = self._login_headers("ops.manager@seatdesk.test")
+        summary1 = client.get("/operator/summary", headers=ops_headers)
+        self.assertEqual(summary1.status_code, 200)
+        self.assertEqual(
+            summary1.json(),
+            {
+                "revenue_inr": 182705,
+                "bookings_by_status": {"cancelled": 18, "completed": 16, "confirmed": 62, "held": 14},
+                "busiest_route": "Goa to Mumbai",
+                "busiest_route_seats": 38,
+            },
+        )
+        rel1 = client.post("/operator/release-stale-holds", headers=ops_headers)
+        self.assertEqual(rel1.status_code, 200)
+        self.assertEqual(
+            rel1.json(),
+            {"released": 12, "booking_ids": [8, 11, 14, 25, 28, 58, 63, 78, 104, 105, 106, 107]},
+        )
+        rel2 = client.post("/operator/release-stale-holds", headers=ops_headers)
+        self.assertEqual(rel2.status_code, 200)
+        self.assertEqual(rel2.json(), {"released": 0, "booking_ids": []})
+        summary2 = client.get("/operator/summary", headers=ops_headers)
+        self.assertEqual(summary2.status_code, 200)
+        self.assertEqual(summary2.json()["bookings_by_status"]["held"], 2)
+        self.assertEqual(summary2.json()["bookings_by_status"]["cancelled"], 30)
+        self.assertEqual(summary2.json()["busiest_route_seats"], 34)
+
+    def test_cancellation_tiered_refunds(self):
+        cases = [
+            ("dev@mail.test", 3, 200, 740),
+            ("ishaan@mail.test", 18, 200, 2034),
+            ("rohan@mail.test", 1, 200, 0),
+            ("kabir@mail.test", 6, 200, 0),
+        ]
+        for email, booking_id, status_code, expected_refund in cases:
+            resp = client.post(f"/bookings/{booking_id}/cancel", headers=self._login_headers(email))
+            self.assertEqual(resp.status_code, status_code, resp.text)
+            self.assertEqual(resp.json()["refund_inr"], expected_refund)
+        repeat = client.post("/bookings/1/cancel", headers=self._login_headers("rohan@mail.test"))
+        self.assertEqual(repeat.status_code, 400)
+
+    def test_gemini_mode_error_maps_to_502(self):
+        class _FakeModels:
+            def generate_content(self, **_kwargs: object) -> object:
+                raise RuntimeError("simulated Gemini outage")
+
+        class _FakeClient:
+            def __init__(self, **_kwargs: object) -> None:
+                self.models = _FakeModels()
+
+        fake_types = types.SimpleNamespace(GenerateContentConfig=lambda **_kwargs: object())
+        fake_genai = types.SimpleNamespace(Client=_FakeClient, types=fake_types)
+        fake_google = types.SimpleNamespace(genai=fake_genai)
+        with patch.dict(os.environ, {"LLM_MODE": "gemini", "GEMINI_API_KEY": "test-key"}), patch.dict(
+            sys.modules,
+            {"google": fake_google, "google.genai": fake_genai, "google.genai.types": fake_types},
+        ):
+            resp = client.post("/ai/search", json={"query": "Pune to Goa"})
+        self.assertEqual(resp.status_code, 502)
+        self.assertIn("Gemini request failed", resp.json()["detail"])
 
 
 if __name__ == "__main__":
