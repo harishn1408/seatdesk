@@ -19,7 +19,7 @@ from fastapi import (
     status as http_status,
 )
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
@@ -80,6 +80,22 @@ def _booking_tx(db: Session) -> Iterator[None]:
         except Exception:
             db.rollback()
             raise
+
+
+@contextmanager
+def _read_snapshot_tx(db: Session) -> Iterator[None]:
+    """Run multi-query reads inside one consistent SQLite/PostgreSQL snapshot."""
+    dialect = db.get_bind().dialect.name
+    if db.in_transaction():
+        db.rollback()
+    if dialect == "sqlite":
+        db.connection().exec_driver_sql("BEGIN")
+    elif dialect == "postgresql":
+        db.connection().exec_driver_sql("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+    try:
+        yield
+    finally:
+        db.rollback()
 
 
 def _get_by_id_or_404(
@@ -448,40 +464,45 @@ def operator_summary(
     _current_user: User = Depends(require_roles("operator")),
     db: Session = Depends(get_db),
 ) -> OperatorSummary:
-    charges = int(
-        db.scalar(
-            select(func.coalesce(func.sum(LedgerEntry.amount_inr), 0)).where(LedgerEntry.entry_type == "charge")
-        ) or 0
-    )
-    refunds = int(
-        db.scalar(
-            select(func.coalesce(func.sum(LedgerEntry.amount_inr), 0)).where(LedgerEntry.entry_type == "refund")
-        ) or 0
-    )
-    status_rows = db.execute(select(Booking.status, func.count(Booking.id)).group_by(Booking.status)).all()
-    bookings_by_status = {row_status: int(cnt) for row_status, cnt in status_rows if cnt > 0}
+    with _read_snapshot_tx(db):
+        totals = db.execute(
+            select(
+                func.coalesce(
+                    func.sum(case((LedgerEntry.entry_type == "charge", LedgerEntry.amount_inr), else_=0)),
+                    0,
+                ).label("charges"),
+                func.coalesce(
+                    func.sum(case((LedgerEntry.entry_type == "refund", LedgerEntry.amount_inr), else_=0)),
+                    0,
+                ).label("refunds"),
+            )
+        ).one()
+        charges = int(totals.charges)
+        refunds = int(totals.refunds)
+        status_rows = db.execute(select(Booking.status, func.count(Booking.id)).group_by(Booking.status)).all()
+        bookings_by_status = {row_status: int(cnt) for row_status, cnt in status_rows if cnt > 0}
 
-    busiest = db.execute(
-        select(
-            Route.id,
-            Route.origin,
-            Route.destination,
-            func.coalesce(func.sum(Booking.seats), 0).label("total_seats"),
-        )
-        .join(Trip, Trip.route_id == Route.id)
-        .join(Booking, Booking.trip_id == Trip.id)
-        .where(Booking.status != "cancelled")
-        .group_by(Route.id, Route.origin, Route.destination)
-        .order_by(func.sum(Booking.seats).desc(), Route.id.asc())
-        .limit(1)
-    ).first()
+        busiest = db.execute(
+            select(
+                Route.id,
+                Route.origin,
+                Route.destination,
+                func.coalesce(func.sum(Booking.seats), 0).label("total_seats"),
+            )
+            .join(Trip, Trip.route_id == Route.id)
+            .join(Booking, Booking.trip_id == Trip.id)
+            .where(Booking.status != "cancelled")
+            .group_by(Route.id, Route.origin, Route.destination)
+            .order_by(func.sum(Booking.seats).desc(), Route.id.asc())
+            .limit(1)
+        ).first()
 
-    if busiest is None:
-        busiest_route = ""
-        busiest_route_seats = 0
-    else:
-        busiest_route = f"{busiest.origin} to {busiest.destination}"
-        busiest_route_seats = int(busiest.total_seats)
+        if busiest is None:
+            busiest_route = ""
+            busiest_route_seats = 0
+        else:
+            busiest_route = f"{busiest.origin} to {busiest.destination}"
+            busiest_route_seats = int(busiest.total_seats)
 
     return OperatorSummary(
         revenue_inr=charges - refunds,

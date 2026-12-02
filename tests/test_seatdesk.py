@@ -1,5 +1,6 @@
 """Standard-library tests for SeatDesk API checkpoints using an isolated temp DB."""
 import concurrent.futures
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 import os
 import sqlite3
@@ -43,6 +44,7 @@ client = TestClient(main.app)
 
 
 def tearDownModule() -> None:
+    client.close()
     db_module.engine.dispose()
     _TMP_DIR.cleanup()
 
@@ -297,7 +299,7 @@ class TestSeatDeskCheckpoints(unittest.TestCase):
         sqls = [s.strip() for s in (ROOT_DIR / "sql" / "reports.sql").read_text(encoding="utf-8").split(";") if s.strip()]
         self.assertEqual(len(sqls), 5)
         db_path = Path(_TMP_DIR.name) / "test_seatdesk.db"
-        with sqlite3.connect(db_path) as con:
+        with closing(sqlite3.connect(db_path)) as con:
             rows_by_query = [con.execute(stmt).fetchall() for stmt in sqls]
             booking_cols = con.execute("PRAGMA table_info(bookings)").fetchall()
         self.assertEqual(len(rows_by_query[0]), 10)
@@ -443,7 +445,7 @@ class TestSeatDeskCheckpoints(unittest.TestCase):
             time.sleep(0.02)
         go_file.write_text("go")
 
-        with sqlite3.connect(mp_db) as con:
+        with closing(sqlite3.connect(mp_db)) as con:
             total_seats, initial_used = con.execute(
                 "SELECT t.total_seats, COALESCE(SUM(CASE WHEN b.status != 'cancelled' THEN b.seats ELSE 0 END), 0) "
                 "FROM trips t LEFT JOIN bookings b ON b.trip_id = t.id WHERE t.id = 15 GROUP BY t.id"
@@ -457,12 +459,60 @@ class TestSeatDeskCheckpoints(unittest.TestCase):
             codes.append(int(out.strip().splitlines()[-1]))
         self.assertEqual(sorted(codes), [201] * expected_wins + [400] * (5 - expected_wins))
 
-        with sqlite3.connect(mp_db) as con:
+        with closing(sqlite3.connect(mp_db)) as con:
             active_seats = con.execute(
                 "SELECT COALESCE(SUM(seats), 0) FROM bookings WHERE trip_id = 15 AND status != 'cancelled'"
             ).fetchone()[0]
         self.assertEqual(active_seats, initial_used + expected_wins * 6)
         self.assertLessEqual(active_seats, total_seats)
+
+    def test_operator_summary_consistent_snapshot_and_db_checks(self):
+        db_path = Path(_TMP_DIR.name) / "test_seatdesk.db"
+        with closing(sqlite3.connect(db_path)) as con:
+            con.execute("PRAGMA foreign_keys=ON")
+            for bad_seats, bad_amt in [(7, 280), (0, 280), (1, -1)]:
+                with self.assertRaises(sqlite3.IntegrityError):
+                    con.execute(
+                        "INSERT INTO bookings (trip_id, passenger_id, seats, amount_inr, status, created_at) "
+                        "VALUES (22, 5, ?, ?, 'held', '2026-12-01 09:00:00')",
+                        (bad_seats, bad_amt),
+                    )
+
+        aarav_headers = self._login_headers("aarav@mail.test")
+        ops_headers = self._login_headers("ops.manager@seatdesk.test")
+        base_summary = client.get("/operator/summary", headers=ops_headers).json()
+        base_rev = base_summary["revenue_inr"]
+        base_confirmed = base_summary["bookings_by_status"]["confirmed"]
+        base_held = base_summary["bookings_by_status"]["held"]
+
+        created_ids = []
+        for _ in range(4):
+            r = client.post("/bookings", json={"trip_id": 22, "seats": 1}, headers=aarav_headers)
+            self.assertEqual(r.status_code, 201)
+            created_ids.append(r.json()["id"])
+
+        def _pay_sequence() -> list[int]:
+            with TestClient(main.app) as c:
+                return [
+                    c.post(f"/bookings/{bid}/pay", headers=aarav_headers).status_code
+                    for bid in created_ids
+                ]
+
+        def _read_summaries() -> list[dict[str, object]]:
+            with TestClient(main.app) as c:
+                return [c.get("/operator/summary", headers=ops_headers).json() for _ in range(10)]
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+            pay_fut = pool.submit(_pay_sequence)
+            read_futs = [pool.submit(_read_summaries) for _ in range(2)]
+            self.assertEqual(pay_fut.result(), [200, 200, 200, 200])
+            summaries = [row for f in read_futs for row in f.result()]
+
+        for snap in summaries:
+            counts = snap["bookings_by_status"]
+            paid_now = counts["confirmed"] - base_confirmed
+            self.assertEqual(snap["revenue_inr"] - base_rev, paid_now * 280)
+            self.assertEqual(counts["confirmed"] + counts["held"], base_confirmed + base_held + 4)
 
 
 if __name__ == "__main__":

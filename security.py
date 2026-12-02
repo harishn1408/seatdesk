@@ -16,6 +16,7 @@ from models import User
 
 load_dotenv()
 
+# shortcut: dev fallback supports unconfigured local demo; set a private JWT_SECRET before public deployment
 JWT_SECRET = os.getenv("JWT_SECRET") or "seatdesk-dev-secret-key-at-least-32-chars"
 JWT_EXPIRE_MINUTES = int(os.getenv("JWT_EXPIRE_MINUTES") or "60")
 JWT_ALGORITHM = "HS256"

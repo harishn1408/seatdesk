@@ -46,7 +46,8 @@ class Trip(Base):
 class Booking(Base):
     __tablename__ = "bookings"
     __table_args__ = (
-        CheckConstraint("seats > 0", name="ck_bookings_seats_positive"),
+        CheckConstraint("seats >= 1 AND seats <= 6", name="ck_bookings_seats_range"),
+        CheckConstraint("amount_inr >= 0", name="ck_bookings_amount_non_negative"),
         CheckConstraint(
             "status IN ('held', 'confirmed', 'boarded', 'completed', 'cancelled')",
             name="ck_bookings_status",
