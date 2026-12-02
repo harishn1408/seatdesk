@@ -20,9 +20,12 @@ def _validate_trip_query_json(raw: str, source: str) -> TripQuery:
     if not raw or not raw.strip():
         raise LLMParseError("Could not understand trip search query")
     try:
-        return TripQuery.model_validate_json(raw)
+        parsed = TripQuery.model_validate_json(raw)
     except ValidationError as exc:
         raise LLMParseError(f"Invalid structured query from {source}") from exc
+    if parsed.origin is None and parsed.destination is None and parsed.max_fare_inr is None and parsed.bus_type is None:
+        raise LLMParseError("Could not understand trip search query")
+    return parsed
 
 
 def extract_trip_query(text: str) -> TripQuery:

@@ -594,9 +594,10 @@ function loadRoleDesk(showMessage = true) {
   fetchMe(token)
     .then(meRes => {
       if (meRes.status !== 200) {
-        if (showMessage) {
-          showStudioDetail(meRes.data, "Session invalid");
+        if (meRes.status === 401) {
+          clearStoredSession();
         }
+        showStudioDetail(meRes.data, "Session invalid");
         return;
       }
       const user = meRes.data;
@@ -609,9 +610,7 @@ function loadRoleDesk(showMessage = true) {
       if (user.role === "passenger") {
         return fetchBookings(token, deskBookingsPage, DESK_BOOKINGS_LIMIT).then(bRes => {
           if (bRes.status !== 200 || !Array.isArray(bRes.data.items)) {
-            if (showMessage) {
-              showStudioDetail(bRes.data, "Could not load bookings");
-            }
+            showStudioDetail(bRes.data, "Could not load bookings");
             return;
           }
           renderPaginatedBookings(bRes.data, user.role, deskBookingsPage);
@@ -693,14 +692,12 @@ function loadRoleDesk(showMessage = true) {
           if (bRes.status === 200 && Array.isArray(bRes.data.items)) {
             renderPaginatedBookings(bRes.data, user.role, deskBookingsPage);
           }
-          if (showMessage) {
-            if (sumRes.status !== 200) {
-              showStudioDetail(sumRes.data, "Could not load operator summary");
-            } else if (bRes.status !== 200) {
-              showStudioDetail(bRes.data, "Could not load bookings");
-            } else {
-              setStudioMessage("Operator summary loaded");
-            }
+          if (sumRes.status !== 200) {
+            showStudioDetail(sumRes.data, "Could not load operator summary");
+          } else if (bRes.status !== 200) {
+            showStudioDetail(bRes.data, "Could not load bookings");
+          } else if (showMessage) {
+            setStudioMessage("Operator summary loaded");
           }
         });
       }
