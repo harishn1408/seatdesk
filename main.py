@@ -50,6 +50,7 @@ from schemas import (
     UserOut,
 )
 from security import (
+    DUMMY_PASSWORD_HASH,
     create_access_token,
     get_current_user,
     hash_password,
@@ -336,7 +337,9 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)) -> TokenRe
 @app.post("/auth/login", response_model=TokenResponse)
 def login(payload: LoginRequest, db: Session = Depends(get_db)) -> TokenResponse:
     user = db.scalar(select(User).where(func.lower(User.email) == payload.email))
-    if user is None or not verify_password(payload.password, user.password_hash):
+    password_hash = user.password_hash if user is not None else DUMMY_PASSWORD_HASH
+    password_ok = verify_password(payload.password, password_hash)
+    if user is None or not password_ok:
         raise HTTPException(
             status_code=http_status.HTTP_401_UNAUTHORIZED,
             detail="Wrong email or password",

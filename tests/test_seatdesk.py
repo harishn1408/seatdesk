@@ -35,6 +35,7 @@ from algo import (
     second_highest_fare,
 )
 import db as db_module
+from llm_client import LLMParseError, extract_trip_query
 from load_seed import load
 import main
 from models import LedgerEntry
@@ -81,6 +82,15 @@ class TestSeatDesk(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 401)
         self.assertEqual(response.json()["detail"], "Wrong email or password")
+
+        with patch("main.verify_password", wraps=main.verify_password) as verify_spy:
+            missing = client.post(
+                "/auth/login",
+                json={"email": "missing.user@mail.test", "password": "wrong"},
+            )
+        self.assertEqual(missing.status_code, 401)
+        self.assertEqual(missing.json()["detail"], "Wrong email or password")
+        verify_spy.assert_called_once_with("wrong", security.DUMMY_PASSWORD_HASH)
 
     def test_advisory_search(self):
         response = client.get("/advisories/search?q=child+ticket")
@@ -328,6 +338,7 @@ class TestSeatDesk(unittest.TestCase):
             "max-fare",
             "message",
             "trip-list",
+            "trip-pagination",
         }
         self.assertTrue(required_ids.issubset(parser.ids), required_ids - parser.ids)
         self.assertEqual(parser.inline_attrs, [])
@@ -339,16 +350,19 @@ class TestSeatDesk(unittest.TestCase):
         self.assertIn("justify-content: space-between;", css_text)
         self.assertIn("display: grid;", css_text)
         self.assertIn("repeat(auto-fit, minmax(220px, 1fr))", css_text)
+        self.assertIn("#047857", css_text)
+        self.assertNotIn("#059669", css_text)
 
         api_js = (web_dir / "js" / "api.js").read_text(encoding="utf-8")
         app_js = (web_dir / "js" / "app.js").read_text(encoding="utf-8")
         combined_js = f"{api_js}\n{app_js}"
         self.assertNotIn("innerHTML", combined_js)
         self.assertIn("http://127.0.0.1:8000", api_js)
+        self.assertIn("page=", api_js)
         self.assertIn("encodeURIComponent", combined_js)
         self.assertIn("seatdesk_token", app_js)
         self.assertEqual(len(re.findall(r'\btripListEl\.addEventListener\(\s*"click"', app_js)), 1)
-        for dom_api in ("document.createElement", "appendChild", "textContent", "data-trip-id", "book-btn"):
+        for dom_api in ("document.createElement", "appendChild", "textContent", "data-trip-id", "data-trip-page", "book-btn"):
             self.assertIn(dom_api, app_js)
         self.assertRegex(
             app_js,
@@ -710,8 +724,10 @@ class TestSeatDeskCheckpoints(unittest.TestCase):
                 bad_ai = client.post("/ai/search", json={"query": "Pune to Goa"})
             self.assertEqual(bad_ai.status_code, 502)
 
-        huge_fare_ai = client.post("/ai/search", json={"query": "Pune to Goa under " + ("9" * 5000)})
-        self.assertEqual(huge_fare_ai.status_code, 502)
+        with self.assertRaises(LLMParseError):
+            extract_trip_query("Pune to Goa under " + ("9" * 5000))
+        self.assertEqual(client.post("/ai/search", json={"query": "a" * 1000}).status_code, 502)
+        self.assertEqual(client.post("/ai/search", json={"query": "a" * 1001}).status_code, 422)
 
         with patch(
             "llm_client.mock_parse_trip_request",

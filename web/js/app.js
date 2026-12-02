@@ -13,6 +13,7 @@ const maxFareInput = document.getElementById("max-fare");
 
 const messageEl = document.getElementById("message");
 const tripListEl = document.getElementById("trip-list");
+const tripPaginationEl = document.getElementById("trip-pagination");
 
 const studioMessageEl = document.getElementById("studio-message");
 const studioTabsEl = document.querySelector(".studio-tabs");
@@ -39,6 +40,7 @@ const deskContentEl = document.getElementById("desk-content");
 const DESK_BOOKINGS_LIMIT = 20;
 
 let lastTripQuery = { origin: "", destination: "", maxFare: "" };
+let tripsPage = 1;
 let lastAiQuery = "";
 let deskBookingsPage = 1;
 
@@ -136,6 +138,44 @@ function renderTrips(items) {
   }
 }
 
+function renderTripPagination(total, limit, page) {
+  if (!tripPaginationEl) {
+    return;
+  }
+  const safeTotal = Number(total) || 0;
+  const safeLimit = Number(limit) || 10;
+  const totalPages = Math.max(1, Math.ceil(safeTotal / safeLimit));
+  tripPaginationEl.replaceChildren();
+  if (totalPages <= 1) {
+    tripPaginationEl.classList.add("is-hidden");
+    return;
+  }
+
+  tripPaginationEl.classList.remove("is-hidden");
+
+  const prevBtn = document.createElement("button");
+  prevBtn.type = "button";
+  prevBtn.className = "secondary-btn";
+  prevBtn.setAttribute("data-trip-page", String(page - 1));
+  prevBtn.textContent = "Previous";
+  prevBtn.disabled = page <= 1;
+
+  const info = document.createElement("span");
+  info.className = "trip-pagination-info";
+  info.textContent = `Page ${page} of ${totalPages}`;
+
+  const nextBtn = document.createElement("button");
+  nextBtn.type = "button";
+  nextBtn.className = "secondary-btn";
+  nextBtn.setAttribute("data-trip-page", String(page + 1));
+  nextBtn.textContent = "Next";
+  nextBtn.disabled = page >= totalPages;
+
+  tripPaginationEl.appendChild(prevBtn);
+  tripPaginationEl.appendChild(info);
+  tripPaginationEl.appendChild(nextBtn);
+}
+
 function loadTrips(updateMessage) {
   let origin = lastTripQuery.origin;
   let destination = lastTripQuery.destination;
@@ -150,20 +190,24 @@ function loadTrips(updateMessage) {
       return;
     }
     lastTripQuery = { origin: origin, destination: destination, maxFare: maxFare };
+    tripsPage = 1;
   }
 
   tripListEl.setAttribute("aria-busy", "true");
-  fetch(buildTripsUrl(origin, destination, maxFare))
+  fetch(buildTripsUrl(origin, destination, maxFare, tripsPage))
     .then(res => res.json())
     .then(data => {
       tripListEl.removeAttribute("aria-busy");
       if (!Array.isArray(data.items)) {
+        renderTripPagination(0, 10, 1);
         if (updateMessage) {
           setMessage(extractDetail(data, "Could not load trips"));
         }
         return;
       }
+      tripsPage = Number(data.page) || tripsPage;
       renderTrips(data.items);
+      renderTripPagination(data.total, data.limit, tripsPage);
       if (updateMessage) {
         setMessage(`${data.total} trips found`);
       }
@@ -180,6 +224,24 @@ searchForm.addEventListener("submit", event => {
   event.preventDefault();
   loadTrips(true);
 });
+
+if (tripPaginationEl) {
+  tripPaginationEl.addEventListener("click", event => {
+    if (!(event.target instanceof Element)) {
+      return;
+    }
+    const btn = event.target.closest("button[data-trip-page]");
+    if (!btn || btn.disabled) {
+      return;
+    }
+    const targetPage = Number(btn.getAttribute("data-trip-page"));
+    if (!Number.isInteger(targetPage) || targetPage < 1 || targetPage === tripsPage) {
+      return;
+    }
+    tripsPage = targetPage;
+    loadTrips(false);
+  });
+}
 
 loginForm.addEventListener("submit", event => {
   event.preventDefault();

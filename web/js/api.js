@@ -1,6 +1,6 @@
 const API_BASE = "http://127.0.0.1:8000";
 
-function buildTripsUrl(origin, destination, maxFare) {
+function buildTripsUrl(origin, destination, maxFare, page) {
   const params = [];
   if (origin) {
     params.push("origin=" + encodeURIComponent(origin));
@@ -10,6 +10,9 @@ function buildTripsUrl(origin, destination, maxFare) {
   }
   if (maxFare) {
     params.push("max_fare=" + encodeURIComponent(maxFare));
+  }
+  if (page && page > 1) {
+    params.push("page=" + encodeURIComponent(page));
   }
   const query = params.join("&");
   return query ? `${API_BASE}/trips?${query}` : `${API_BASE}/trips`;

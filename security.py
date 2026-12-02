@@ -43,6 +43,7 @@ def _resolve_jwt_secret() -> str:
 JWT_SECRET = _resolve_jwt_secret()
 JWT_EXPIRE_MINUTES = int(os.getenv("JWT_EXPIRE_MINUTES") or "60")
 JWT_ALGORITHM = "HS256"
+DUMMY_PASSWORD_HASH = "$2b$12$Cxgfrn7M.AaB8HL8Ity93ujGJfjNGwwxC2Ewp1Rs/Cltm3X5.folK"
 
 bearer_scheme = HTTPBearer(auto_error=True)
 

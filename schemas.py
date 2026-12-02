@@ -154,7 +154,7 @@ class TripQuery(BaseModel):
 
 
 class AISearchRequest(BaseModel):
-    query: str
+    query: str = Field(max_length=1000)
 
 
 class AISearchResponse(BaseModel):
