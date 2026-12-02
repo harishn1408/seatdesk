@@ -35,7 +35,7 @@ cd web
 python -m http.server 5500
 ```
 
-Open `http://localhost:5500` in your browser (API docs are available at `http://127.0.0.1:8000/docs`).
+Open `http://localhost:5500` in your browser (API docs are available at `http://127.0.0.1:8000/docs`). Running `python load_seed.py` drops and recreates all five tables before reloading the seed dataset, so treat it as a destructive reset back to the fixed demo state.
 
 ## Configuration
 
@@ -74,6 +74,9 @@ Open `http://localhost:5500` in your browser (API docs are available at `http://
 | `GET /advisories/search` | anyone | `200` ranked `[{id, title, score}]` | `422` `q` missing / `< 3` chars or `top_k` outside `1..8` |
 
 Behavior notes:
+- `POST /bookings` creates a new `held` booking on every accepted call and appends to `notifications.log` via a best-effort post-response background task (without payload deduplication, so retries after a lost response can create another booking); repeat `pay`, `cancel`, and `status` transitions reject with `400`, repeat `register` rejects with `400`, and repeat `release-stale-holds` returns `released=0`.
+- Simulation clock & hold expiry: `DESK_NOW` (`2026-12-01 09:00:00`) is fixed, so new holds take `created_at = DESK_NOW`, never expire on wall-clock time alone, and stale holds (`created_at < '2026-12-01 08:45:00'`, strictly more than 15 minutes old) are released only when an operator calls `POST /operator/release-stale-holds`.
+- `GET /bookings?status=<value>` filters on any non-empty trimmed string and returns `200` with `total=0` and `items=[]` for unknown status values rather than `422`.
 - `GET /operator/summary` returns `busiest_route_seats=0` and picks the lowest `route_id` (`"Bengaluru to Chennai"` on seeded routes) when no non-cancelled bookings exist, or `""` with `0` if the `routes` table is empty.
 - `GET /routes/{route_id}/timetable` deduplicates merged trips by `trip_id` when `operator_a` and `operator_b` name the same operator.
 - Every HTTP request—including `OPTIONS` CORS preflights and unexpected JSON `500` errors—includes `X-Process-Time` and writes one request log record.
