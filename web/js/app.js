@@ -148,24 +148,18 @@ function loadTrips(updateMessage) {
 
   tripListEl.setAttribute("aria-busy", "true");
   fetch(buildTripsUrl(origin, destination, maxFare))
-    .then(res =>
-      res.text().then(raw => ({
-        ok: res.ok,
-        status: res.status,
-        data: parseResponsePayload(raw),
-      }))
-    )
-    .then(result => {
+    .then(res => res.json())
+    .then(data => {
       tripListEl.removeAttribute("aria-busy");
-      if (!result.ok || !Array.isArray(result.data.items)) {
+      if (!Array.isArray(data.items)) {
         if (updateMessage) {
-          setMessage(extractDetail(result.data, `Request failed (HTTP ${result.status})`));
+          setMessage(extractDetail(data, "Could not load trips"));
         }
         return;
       }
-      renderTrips(result.data.items);
+      renderTrips(data.items);
       if (updateMessage) {
-        setMessage(`${result.data.total} trips found`);
+        setMessage(`${data.total} trips found`);
       }
     })
     .catch(() => {
