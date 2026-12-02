@@ -125,7 +125,7 @@
             <h3>Free-Text Trip Search</h3>
             <p class="studio-hint">Powered by offline query parsing (<code>POST /ai/search</code>).</p>
             <form id="ai-form" class="inline-action-form">
-              <input id="ai-query" type="text" placeholder="e.g. Pune to Goa under 800" required>
+              <input id="ai-query" type="text" placeholder="e.g. Pune to Goa under 800" aria-label="Free-text trip search query" required>
               <button type="submit" class="studio-btn">Ask AI</button>
             </form>
             <div id="ai-chips" class="chip-row">
@@ -141,7 +141,7 @@
             <h3>Policy &amp; Refund Copilot</h3>
             <p class="studio-hint">Cosine-similarity search across advisories (<code>GET /advisories/search</code>).</p>
             <form id="advisory-form" class="inline-action-form">
-              <input id="advisory-query" type="text" placeholder="e.g. refund for cancelling a ticket" required>
+              <input id="advisory-query" type="text" placeholder="e.g. refund for cancelling a ticket" aria-label="Policy and refund search query" required>
               <button type="submit" class="studio-btn">Search Policy</button>
             </form>
             <div id="advisory-chips" class="chip-row">

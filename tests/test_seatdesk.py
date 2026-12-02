@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
 import os
 import re
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -363,6 +364,7 @@ class TestSeatDesk(unittest.TestCase):
             def __init__(self) -> None:
                 super().__init__()
                 self.ids: set[str] = set()
+                self.aria_labels: dict[str, str] = {}
                 self.stylesheets: list[str] = []
                 self.scripts: list[str] = []
                 self.inline_attrs: list[tuple[str, str]] = []
@@ -374,6 +376,8 @@ class TestSeatDesk(unittest.TestCase):
                         self.inline_attrs.append((tag, key))
                 if attr_map.get("id"):
                     self.ids.add(attr_map["id"])
+                    if attr_map.get("aria-label"):
+                        self.aria_labels[attr_map["id"]] = attr_map["aria-label"]
                 if tag == "link" and attr_map.get("rel") == "stylesheet":
                     self.stylesheets.append(attr_map.get("href", ""))
                 if tag == "script" and "src" in attr_map:
@@ -403,6 +407,8 @@ class TestSeatDesk(unittest.TestCase):
             "trip-pagination",
         }
         self.assertTrue(required_ids.issubset(parser.ids), required_ids - parser.ids)
+        self.assertTrue(parser.aria_labels.get("ai-query"))
+        self.assertTrue(parser.aria_labels.get("advisory-query"))
         self.assertEqual(parser.inline_attrs, [])
         self.assertIn("css/style.css", parser.stylesheets)
         self.assertEqual(parser.scripts, ["js/api.js", "js/app.js"])
@@ -451,6 +457,497 @@ class TestSeatDesk(unittest.TestCase):
         self.assertEqual(load_trips_fn.count("requestSeq !== tripSearchSeq"), 2)
         pager_handler = app_js.split("tripPaginationEl.addEventListener", 1)[1].split("function setAuthMode", 1)[0]
         self.assertIn('tripListEl.hasAttribute("aria-busy")', pager_handler)
+
+    def test_frontend_runtime_reliability(self):
+        node_bin = shutil.which("node")
+        if node_bin is None:
+            self.skipTest("node is required for frontend runtime tests")
+
+        runtime_script = r"""
+const assert = require("assert");
+const fs = require("fs");
+const path = require("path");
+const vm = require("vm");
+
+const webDir = path.join(process.cwd(), "web", "js");
+const apiCode = fs.readFileSync(path.join(webDir, "api.js"), "utf8");
+const appCode = fs.readFileSync(path.join(webDir, "app.js"), "utf8");
+
+function Element() {}
+const elementsById = {};
+
+function makeEl(tagName, id = "") {
+  const el = Object.create(Element.prototype);
+  const attrs = {};
+  const classes = new Set();
+  const listeners = {};
+  el.tagName = String(tagName || "DIV").toUpperCase();
+  el.id = id;
+  el.type = "";
+  el.value = "";
+  el.textContent = "";
+  el.disabled = false;
+  el.required = false;
+  el.min = "";
+  el.max = 1;
+  el.placeholder = "";
+  el.parentNode = null;
+  el.children = [];
+  el.offsetWidth = 0;
+  let cls = "";
+  Object.defineProperty(el, "className", {
+    get() { return cls; },
+    set(val) {
+      cls = String(val || "");
+      classes.clear();
+      for (const part of cls.split(/\s+/).filter(Boolean)) {
+        classes.add(part);
+      }
+    },
+  });
+  el.classList = {
+    add: c => classes.add(c),
+    remove: c => classes.delete(c),
+    toggle: (c, f) => (f ? classes.add(c) : classes.delete(c)),
+    contains: c => classes.has(c),
+  };
+  el.setAttribute = (k, v) => { attrs[k] = String(v); };
+  el.getAttribute = k => (k in attrs ? attrs[k] : null);
+  el.hasAttribute = k => k in attrs;
+  el.removeAttribute = k => { delete attrs[k]; };
+  el.addEventListener = (ev, fn) => {
+    (listeners[ev] = listeners[ev] || []).push(fn);
+  };
+  el.dispatch = (ev, eventObj = {}) => {
+    eventObj.preventDefault = eventObj.preventDefault || (() => {});
+    for (const fn of listeners[ev] || []) {
+      fn(eventObj);
+    }
+  };
+  el.appendChild = child => {
+    child.parentNode = el;
+    el.children.push(child);
+    if (child.id) {
+      elementsById[child.id] = child;
+    }
+    return child;
+  };
+  el.replaceChildren = (...nodes) => {
+    el.children = [];
+    for (const node of nodes) {
+      el.appendChild(node);
+    }
+  };
+  el.reset = () => {
+    for (const child of el.children) {
+      if ("value" in child) {
+        child.value = "";
+      }
+    }
+  };
+  el.querySelector = sel => {
+    if (sel === 'button[type="submit"]') {
+      return el._submitBtn || null;
+    }
+    return null;
+  };
+  el.querySelectorAll = () => [];
+  el.closest = sel => {
+    let cur = el;
+    while (cur) {
+      if (sel === "button" && cur.tagName === "BUTTON") {
+        return cur;
+      }
+      if (sel === "button[data-trip-page]" && cur.tagName === "BUTTON" && cur.hasAttribute("data-trip-page")) {
+        return cur;
+      }
+      if (sel === ".auth-tab[data-auth-mode]" && cur.classList.contains("auth-tab") && cur.hasAttribute("data-auth-mode")) {
+        return cur;
+      }
+      cur = cur.parentNode;
+    }
+    return null;
+  };
+  return el;
+}
+
+const neededIds = [
+  "login-form", "email", "password", "auth-heading", "auth-subtitle",
+  "register-form", "register-name", "register-email", "register-password",
+  "logout-btn", "session-status", "search-form", "origin", "destination",
+  "max-fare", "message", "trip-list", "trip-pagination", "studio-message",
+  "ai-form", "ai-query", "ai-chips", "ai-parsed", "ai-results",
+  "advisory-form", "advisory-query", "advisory-chips", "advisory-results",
+  "timetable-form", "route-select", "op-a", "op-b", "timetable-results",
+  "load-desk-btn", "desk-content", "pane-ai", "pane-timetable", "pane-role",
+];
+for (const id of neededIds) {
+  elementsById[id] = makeEl(id.endsWith("-form") ? "form" : "div", id);
+}
+elementsById["login-form"]._submitBtn = makeEl("button");
+elementsById["register-form"]._submitBtn = makeEl("button");
+const authTabsEl = makeEl("div");
+const studioTabsEl = makeEl("div");
+
+const pending = [];
+function deferFetch(url, options) {
+  let resolvePromise;
+  let rejectPromise;
+  const promise = new Promise((res, rej) => {
+    resolvePromise = res;
+    rejectPromise = rej;
+  });
+  const entry = {
+    url,
+    options,
+    promise,
+    resolve(status, data) {
+      resolvePromise({
+        status,
+        json: () => Promise.resolve(data),
+        text: () => Promise.resolve(JSON.stringify(data)),
+      });
+    },
+    reject(err) {
+      rejectPromise(err);
+    },
+  };
+  pending.push(entry);
+  return entry;
+}
+
+function textTree(node) {
+  return [node.textContent || "", ...node.children.map(textTree)].filter(Boolean).join(" | ");
+}
+
+async function flush() {
+  for (let i = 0; i < 10; i++) {
+    await Promise.resolve();
+  }
+}
+
+const store = { seatdesk_token: "stale-startup-tok" };
+let domReadyFn = null;
+const ctx = {
+  Element,
+  localStorage: {
+    getItem: k => (Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null),
+    setItem: (k, v) => { store[k] = String(v); },
+    removeItem: k => { delete store[k]; },
+  },
+  document: {
+    getElementById: id => elementsById[id] || null,
+    querySelector: sel => (sel === ".auth-tabs" ? authTabsEl : sel === ".studio-tabs" ? studioTabsEl : null),
+    createElement: tag => makeEl(tag),
+    addEventListener: (ev, fn) => {
+      if (ev === "DOMContentLoaded") {
+        domReadyFn = fn;
+      }
+    },
+  },
+  fetch: (url, options) => deferFetch(url, options).promise,
+  Number, String, Array, Object, Math, JSON, Promise, Boolean, encodeURIComponent,
+};
+vm.createContext(ctx);
+vm.runInContext(apiCode + "\n" + appCode, ctx);
+
+(async () => {
+  domReadyFn();
+  const startupMe = pending.shift();
+  const initialTrips = pending.shift();
+  assert(startupMe.url.endsWith("/auth/me"));
+  assert(initialTrips.url.endsWith("/trips"));
+
+  initialTrips.resolve(200, {
+    items: [{ id: 1, origin: "Bengaluru", destination: "Chennai", operator: "Highway Kings", bus_type: "AC Sleeper", departure_at: "2026-12-01 18:00:00", fare_inr: 920, seats_left: 26 }],
+    total: 40,
+    page: 1,
+    limit: 10,
+  });
+  await flush();
+  assert.strictEqual(elementsById["message"].textContent, "40 trips found");
+  assert.strictEqual(elementsById["trip-pagination"].children[1].textContent, "Page 1 of 4");
+
+  // 1. Pagination busy guard + offline failure + 500 JSON failure + retry recovery
+  const getNextBtn = () => elementsById["trip-pagination"].children[2];
+  elementsById["trip-pagination"].dispatch("click", { target: getNextBtn() });
+  assert.strictEqual(pending.length, 1);
+  assert.strictEqual(elementsById["trip-list"].hasAttribute("aria-busy"), true);
+  // Busy guard ignores repeat click while in flight
+  elementsById["trip-pagination"].dispatch("click", { target: getNextBtn() });
+  assert.strictEqual(pending.length, 1);
+
+  const page2Offline = pending.shift();
+  assert(page2Offline.url.includes("page=2"));
+  page2Offline.reject(new Error("offline"));
+  await flush();
+  assert.strictEqual(elementsById["trip-list"].hasAttribute("aria-busy"), false);
+  assert.strictEqual(elementsById["message"].textContent, "Could not reach SeatDesk");
+  assert.strictEqual(elementsById["trip-pagination"].children[1].textContent, "Page 1 of 4");
+  assert(textTree(elementsById["trip-list"]).includes("Bengaluru to Chennai"));
+
+  // Retrying Next after network failure still fires page=2
+  elementsById["trip-pagination"].dispatch("click", { target: getNextBtn() });
+  const page2ServerErr = pending.shift();
+  assert(page2ServerErr.url.includes("page=2"));
+  page2ServerErr.resolve(500, { detail: "Database busy" });
+  await flush();
+  assert.strictEqual(elementsById["message"].textContent, "Database busy");
+  assert.strictEqual(elementsById["trip-pagination"].children[1].textContent, "Page 1 of 4");
+
+  // Second retry succeeds and updates to Page 2
+  elementsById["trip-pagination"].dispatch("click", { target: getNextBtn() });
+  const page2Ok = pending.shift();
+  assert(page2Ok.url.includes("page=2"));
+  page2Ok.resolve(200, {
+    items: [{ id: 12, origin: "Bengaluru", destination: "Hyderabad", operator: "Coastline Express", bus_type: "AC Seater", departure_at: "2026-12-01 20:00:00", fare_inr: 1100, seats_left: 30 }],
+    total: 40,
+    page: 2,
+    limit: 10,
+  });
+  await flush();
+  assert.strictEqual(elementsById["trip-pagination"].children[1].textContent, "Page 2 of 4");
+  assert.strictEqual(elementsById["message"].textContent, "40 trips found");
+  assert(textTree(elementsById["trip-list"]).includes("Bengaluru to Hyderabad"));
+
+  // Stale trip search response ignored
+  elementsById["origin"].value = "Pune";
+  elementsById["search-form"].dispatch("submit");
+  const slowSearch = pending.shift();
+  elementsById["origin"].value = "Goa";
+  elementsById["search-form"].dispatch("submit");
+  const fastSearch = pending.shift();
+  fastSearch.resolve(200, {
+    items: [{ id: 32, origin: "Goa", destination: "Mumbai", operator: "Highway Kings", bus_type: "AC Sleeper", departure_at: "2026-12-02 10:00:00", fare_inr: 1200, seats_left: 20 }],
+    total: 1,
+    page: 1,
+    limit: 10,
+  });
+  await flush();
+  slowSearch.resolve(200, {
+    items: [{ id: 42, origin: "Pune", destination: "Goa", operator: "Coastline Express", bus_type: "Non-AC Seater", departure_at: "2026-12-02 10:00:00", fare_inr: 620, seats_left: 40 }],
+    total: 4,
+    page: 1,
+    limit: 10,
+  });
+  await flush();
+  assert.strictEqual(elementsById["message"].textContent, "1 trips found");
+  assert(textTree(elementsById["trip-list"]).includes("Goa to Mumbai"));
+  assert(!textTree(elementsById["trip-list"]).includes("Pune to Goa"));
+
+  // 2. Login preserves session on 401/network failure; stale startup /auth/me ignored
+  elementsById["email"].value = "diya@mail.test";
+  elementsById["password"].value = "SeatDesk@2026";
+  elementsById["login-form"].dispatch("submit");
+  const loginOk = pending.shift();
+  loginOk.resolve(200, { access_token: "diya-token", token_type: "bearer" });
+  await flush();
+  assert.strictEqual(store.seatdesk_token, "diya-token");
+  assert.strictEqual(elementsById["session-status"].textContent, "Signed in: diya@mail.test");
+
+  // Stale startup 401 arrives after login: must not wipe new session
+  startupMe.resolve(401, { detail: "Invalid or expired token" });
+  await flush();
+  assert.strictEqual(store.seatdesk_token, "diya-token");
+  assert.strictEqual(elementsById["session-status"].textContent, "Signed in: diya@mail.test");
+
+  // Load Role Desk (passenger page 1) before failed login test
+  elementsById["load-desk-btn"].dispatch("click");
+  pending.shift().resolve(200, { id: 6, email: "diya@mail.test", full_name: "Diya Rao", role: "passenger" });
+  await flush();
+  pending.shift().resolve(200, {
+    items: [{ id: 10, trip_id: 42, seats: 1, amount_inr: 620, status: "held" }],
+    total: 25,
+    page: 1,
+    limit: 20,
+  });
+  await flush();
+  assert(textTree(elementsById["desk-content"]).includes("#10"));
+
+  // Failed login (401 + offline) retains active token, indicator, and Role Desk
+  elementsById["email"].value = "ops.manager@seatdesk.test";
+  elementsById["password"].value = "wrongpass";
+  elementsById["login-form"].dispatch("submit");
+  pending.shift().resolve(401, { detail: "Wrong email or password" });
+  await flush();
+  assert.strictEqual(store.seatdesk_token, "diya-token");
+  assert.strictEqual(elementsById["session-status"].textContent, "Signed in: diya@mail.test (passenger)");
+  assert.strictEqual(elementsById["message"].textContent, "Wrong email or password");
+  assert(textTree(elementsById["desk-content"]).includes("#10"));
+
+  elementsById["login-form"].dispatch("submit");
+  pending.shift().reject(new Error("offline"));
+  await flush();
+  assert.strictEqual(store.seatdesk_token, "diya-token");
+  assert.strictEqual(elementsById["message"].textContent, "Could not reach SeatDesk");
+  assert(textTree(elementsById["desk-content"]).includes("#10"));
+
+  // 3. Stale AI search, advisory search, timetable, and Role Desk pagination failure/races
+  elementsById["ai-query"].value = "Pune to Goa under 800";
+  elementsById["ai-form"].dispatch("submit");
+  const slowAi = pending.shift();
+  elementsById["ai-query"].value = "Hyderabad to Pune";
+  elementsById["ai-form"].dispatch("submit");
+  const fastAi = pending.shift();
+  fastAi.resolve(200, {
+    parsed: { origin: "Hyderabad", destination: "Pune", max_fare_inr: null, bus_type: null },
+    total: 1,
+    trips: [{ id: 47, origin: "Hyderabad", destination: "Pune", operator: "Highway Kings", bus_type: "Non-AC Seater", departure_at: "2026-12-02 06:15:00", fare_inr: 730, seats_left: 44 }],
+  });
+  await flush();
+  slowAi.resolve(200, {
+    parsed: { origin: "Pune", destination: "Goa", max_fare_inr: 800, bus_type: null },
+    total: 1,
+    trips: [{ id: 42, origin: "Pune", destination: "Goa", operator: "Coastline Express", bus_type: "Non-AC Seater", departure_at: "2026-12-01 18:00:00", fare_inr: 620, seats_left: 40 }],
+  });
+  await flush();
+  assert(textTree(elementsById["ai-results"]).includes("Hyderabad to Pune"));
+  assert(!textTree(elementsById["ai-results"]).includes("Pune to Goa"));
+  const aiBookBtn = elementsById["ai-results"].children[0].children[3];
+  assert.strictEqual(aiBookBtn.getAttribute("data-trip-id"), "47");
+
+  elementsById["advisory-query"].value = "refund policy";
+  elementsById["advisory-form"].dispatch("submit");
+  const slowAdv = pending.shift();
+  elementsById["advisory-query"].value = "child ticket";
+  elementsById["advisory-form"].dispatch("submit");
+  pending.shift().resolve(200, [{ id: 7, title: "Child fares", score: 0.42 }]);
+  await flush();
+  slowAdv.resolve(200, [{ id: 1, title: "Cancellation and refund policy", score: 0.40 }]);
+  await flush();
+  assert(textTree(elementsById["advisory-results"]).includes("#7"));
+  assert(!textTree(elementsById["advisory-results"]).includes("#1"));
+
+  elementsById["timetable-form"].dispatch("submit");
+  const slowTt = pending.shift();
+  elementsById["timetable-form"].dispatch("submit");
+  pending.shift().resolve(200, [{ trip_id: 42, operator: "Coastline Express", departure_at: "2026-12-01 18:00:00" }]);
+  await flush();
+  slowTt.resolve(200, [{ trip_id: 2, operator: "Highway Kings", departure_at: "2026-12-01 18:00:00" }]);
+  await flush();
+  assert(textTree(elementsById["timetable-results"]).includes("Trip #42"));
+  assert(!textTree(elementsById["timetable-results"]).includes("Trip #2"));
+
+  // Role Desk keeps page 1 on page 2 failure and lets user retry cleanly
+  const findDeskNextBtn = () => elementsById["desk-content"].children.at(-1).children[1];
+  elementsById["desk-content"].dispatch("click", { target: findDeskNextBtn() });
+  pending.shift().resolve(200, { id: 6, email: "diya@mail.test", full_name: "Diya Rao", role: "passenger" });
+  await flush();
+  pending.shift().reject(new Error("offline"));
+  await flush();
+  assert.strictEqual(elementsById["studio-message"].textContent, "Could not reach SeatDesk");
+  assert(textTree(elementsById["desk-content"]).includes("#10"));
+
+  // Retrying Role Desk Next Page works and ignores stale concurrent response
+  elementsById["desk-content"].dispatch("click", { target: findDeskNextBtn() });
+  pending.shift().resolve(200, { id: 6, email: "diya@mail.test", full_name: "Diya Rao", role: "passenger" });
+  await flush();
+  const slowDeskPage2 = pending.shift();
+  elementsById["load-desk-btn"].dispatch("click");
+  pending.shift().resolve(200, { id: 6, email: "diya@mail.test", full_name: "Diya Rao", role: "passenger" });
+  await flush();
+  pending.shift().resolve(200, {
+    items: [{ id: 101, trip_id: 42, seats: 1, amount_inr: 620, status: "confirmed" }],
+    total: 25,
+    page: 1,
+    limit: 20,
+  });
+  await flush();
+  slowDeskPage2.resolve(200, {
+    items: [{ id: 202, trip_id: 43, seats: 1, amount_inr: 650, status: "held" }],
+    total: 25,
+    page: 2,
+    limit: 20,
+  });
+  await flush();
+  assert(textTree(elementsById["desk-content"]).includes("#101"));
+  assert(!textTree(elementsById["desk-content"]).includes("#202"));
+
+  // Conductor input includes aria-label and valid new login replaces session + clears desk
+  elementsById["load-desk-btn"].dispatch("click");
+  pending.shift().resolve(200, { id: 3, email: "conductor.one@seatdesk.test", full_name: "Conductor One", role: "conductor" });
+  await flush();
+  assert.strictEqual(elementsById["conductor-booking-id"].getAttribute("aria-label"), "Booking ID");
+
+  elementsById["email"].value = "ops.manager@seatdesk.test";
+  elementsById["password"].value = "SeatDesk@2026";
+  elementsById["login-form"].dispatch("submit");
+  pending.shift().resolve(200, { access_token: "ops-token", token_type: "bearer" });
+  await flush();
+  assert.strictEqual(store.seatdesk_token, "ops-token");
+  assert.strictEqual(elementsById["session-status"].textContent, "Signed in: ops.manager@seatdesk.test");
+  assert.strictEqual(elementsById["desk-content"].children.length, 0);
+
+  // Operator Role Desk retains current desk on HTTP 500 from summary or bookings
+  const opsUser = { id: 1, email: "ops.manager@seatdesk.test", full_name: "Ops Manager", role: "operator" };
+  const opsSummary = { revenue_inr: 182705, bookings_by_status: { confirmed: 62, held: 14 }, busiest_route: "Goa to Mumbai", busiest_route_seats: 38 };
+  elementsById["load-desk-btn"].dispatch("click");
+  pending.shift().resolve(200, opsUser);
+  await flush();
+  pending.shift().resolve(200, opsSummary);
+  pending.shift().resolve(200, {
+    items: [{ id: 501, trip_id: 22, seats: 2, amount_inr: 560, status: "held" }],
+    total: 25,
+    page: 1,
+    limit: 20,
+  });
+  await flush();
+  assert.strictEqual(elementsById["studio-message"].textContent, "Operator summary loaded");
+  assert(textTree(elementsById["desk-content"]).includes("INR 182705"));
+  assert(textTree(elementsById["desk-content"]).includes("#501"));
+
+  elementsById["desk-content"].dispatch("click", { target: findDeskNextBtn() });
+  pending.shift().resolve(200, opsUser);
+  await flush();
+  pending.shift().resolve(500, { detail: "Summary unavailable" });
+  pending.shift().resolve(200, {
+    items: [{ id: 502, trip_id: 22, seats: 1, amount_inr: 280, status: "confirmed" }],
+    total: 25,
+    page: 2,
+    limit: 20,
+  });
+  await flush();
+  assert.strictEqual(elementsById["studio-message"].textContent, "Summary unavailable");
+  assert(textTree(elementsById["desk-content"]).includes("INR 182705"));
+  assert(textTree(elementsById["desk-content"]).includes("#501"));
+  assert(!textTree(elementsById["desk-content"]).includes("#502"));
+
+  elementsById["desk-content"].dispatch("click", { target: findDeskNextBtn() });
+  pending.shift().resolve(200, opsUser);
+  await flush();
+  pending.shift().resolve(200, opsSummary);
+  pending.shift().resolve(500, { detail: "Bookings unavailable" });
+  await flush();
+  assert.strictEqual(elementsById["studio-message"].textContent, "Bookings unavailable");
+  assert(textTree(elementsById["desk-content"]).includes("INR 182705"));
+  assert(textTree(elementsById["desk-content"]).includes("#501"));
+
+  elementsById["desk-content"].dispatch("click", { target: findDeskNextBtn() });
+  pending.shift().resolve(200, opsUser);
+  await flush();
+  pending.shift().resolve(200, opsSummary);
+  pending.shift().resolve(200, {
+    items: [{ id: 502, trip_id: 22, seats: 1, amount_inr: 280, status: "confirmed" }],
+    total: 25,
+    page: 2,
+    limit: 20,
+  });
+  await flush();
+  assert(textTree(elementsById["desk-content"]).includes("#502"));
+})().catch(err => {
+  console.error(err);
+  process.exit(1);
+});
+"""
+        proc = subprocess.run(
+            [node_bin, "-"],
+            input=runtime_script,
+            cwd=str(ROOT_DIR),
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr or proc.stdout)
 
 
 class TestSeatDeskCheckpoints(unittest.TestCase):
