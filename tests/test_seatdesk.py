@@ -541,7 +541,10 @@ class TestSeatDeskCheckpoints(unittest.TestCase):
         self.assertIn("x-process-time", err_resp.headers)
         self.assertEqual(err_resp.headers.get("access-control-allow-origin"), "http://localhost:5500")
         self.assertEqual(len(logs.records), 1)
+        self.assertEqual(len(logs.output), 1)
+        self.assertNotIn("\n", logs.output[0])
         self.assertIn("GET /trips -> 500", logs.records[0].getMessage())
+        self.assertIn("error=RuntimeError", logs.records[0].getMessage())
 
         lz_resp = client.get("/trips", params={"origin": "Pune", "destination": "Goa", "max_fare": "0800"})
         self.assertEqual(lz_resp.status_code, 200)

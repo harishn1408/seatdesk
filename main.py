@@ -206,12 +206,12 @@ async def process_time_middleware(
             response.headers["X-Process-Time"] = f"{elapsed:.6f}"
         if error_exc is not None:
             logger.error(
-                "%s %s -> %s (%.6fs)",
+                "%s %s -> %s (%.6fs) error=%s",
                 request.method,
                 request.url.path,
                 status_code,
                 elapsed,
-                exc_info=error_exc,
+                type(error_exc).__name__,
             )
         else:
             logger.info("%s %s -> %s (%.6fs)", request.method, request.url.path, status_code, elapsed)

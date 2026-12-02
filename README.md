@@ -4,30 +4,33 @@ SeatDesk is a secured seat-inventory, booking, ledger, and assistant desk for in
 
 ## Run
 
-Run these commands from a clean clone of the repository:
+Run these commands from a clean clone of the repository (choose the block matching your shell).
+
+### Linux / macOS (Bash)
 
 ```bash
-# 1. Create and activate a virtual environment (Python 3.11+)
 python -m venv .venv
-# Linux / macOS:
 source .venv/bin/activate
-# Windows PowerShell:
-# .venv\Scripts\Activate.ps1
-
-# 2. Install pinned dependencies
 pip install -r requirements.txt
-
-# 3. Create .env from the committed template
 cp .env.example .env
-# Windows PowerShell: Copy-Item .env.example .env
-
-# 4. Seed the database (repeatable)
 python load_seed.py
-
-# 5. Start the REST API on port 8000
 uvicorn main:app --port 8000
+```
 
-# 6. In a second terminal, serve the browser client on port 5500
+### Windows (PowerShell)
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+Copy-Item .env.example .env
+python load_seed.py
+uvicorn main:app --port 8000
+```
+
+In a second terminal (Bash or PowerShell), serve the browser client on port 5500:
+
+```bash
 cd web
 python -m http.server 5500
 ```
