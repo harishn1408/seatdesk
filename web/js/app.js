@@ -48,6 +48,7 @@ const DESK_BOOKINGS_LIMIT = 20;
 
 let lastTripQuery = { origin: "", destination: "", maxFare: "" };
 let tripsPage = 1;
+let tripSearchSeq = 0;
 let lastAiQuery = "";
 let deskBookingsPage = 1;
 
@@ -193,6 +194,8 @@ function loadTrips(updateMessage) {
     destination = destinationInput.value.trim();
     maxFare = maxFareInput.value.trim();
     if (maxFare !== "" && (!/^\d+$/.test(maxFare) || Number(maxFare) <= 0)) {
+      tripSearchSeq += 1;
+      tripListEl.removeAttribute("aria-busy");
       setMessage("Max fare must be a positive whole number");
       return;
     }
@@ -200,10 +203,14 @@ function loadTrips(updateMessage) {
     tripsPage = 1;
   }
 
+  const requestSeq = ++tripSearchSeq;
   tripListEl.setAttribute("aria-busy", "true");
   fetch(buildTripsUrl(origin, destination, maxFare, tripsPage))
     .then(res => res.json())
     .then(data => {
+      if (requestSeq !== tripSearchSeq) {
+        return;
+      }
       tripListEl.removeAttribute("aria-busy");
       if (!Array.isArray(data.items)) {
         renderTripPagination(0, 10, 1);
@@ -220,6 +227,9 @@ function loadTrips(updateMessage) {
       }
     })
     .catch(() => {
+      if (requestSeq !== tripSearchSeq) {
+        return;
+      }
       tripListEl.removeAttribute("aria-busy");
       if (updateMessage) {
         setMessage("Could not reach SeatDesk");

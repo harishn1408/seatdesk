@@ -408,6 +408,8 @@ class TestSeatDesk(unittest.TestCase):
         fare_return_idx = load_trips_fn.index("return;", fare_guard_idx)
         trip_fetch_idx = load_trips_fn.index("fetch(buildTripsUrl(")
         self.assertLess(fare_return_idx, trip_fetch_idx)
+        self.assertIn("++tripSearchSeq", load_trips_fn)
+        self.assertEqual(load_trips_fn.count("requestSeq !== tripSearchSeq"), 2)
 
 
 class TestSeatDeskCheckpoints(unittest.TestCase):
@@ -719,6 +721,30 @@ class TestSeatDeskCheckpoints(unittest.TestCase):
         self.assertNotIn("\n", logs.output[0])
         self.assertIn("GET /trips -> 500", logs.records[0].getMessage())
         self.assertIn("error=RuntimeError", logs.records[0].getMessage())
+
+        with self.assertLogs("seatdesk", level="INFO") as crlf_logs:
+            crlf_resp = client.get("/unknown/%0d%0aFORGED")
+            ls_resp = client.get("/unknown/%E2%80%A8FORGED")
+            fake_req = types.SimpleNamespace(
+                method="GET",
+                url=types.SimpleNamespace(path="/trips/\r\nFORGED"),
+                scope={},
+            )
+
+            async def _ok_next(_req):
+                return main.Response(status_code=200)
+
+            import asyncio
+
+            asyncio.run(main.process_time_middleware(fake_req, _ok_next))
+        self.assertEqual(crlf_resp.status_code, 404)
+        self.assertEqual(ls_resp.status_code, 404)
+        self.assertEqual(len(crlf_logs.records), 3)
+        for line in crlf_logs.output:
+            self.assertNotIn("\r", line)
+            self.assertNotIn("\n", line)
+        self.assertIn(r"GET /unknown/\u2028FORGED -> 404", crlf_logs.records[1].getMessage())
+        self.assertIn(r"GET /trips/\r\nFORGED -> 200", crlf_logs.records[2].getMessage())
 
         lz_resp = client.get("/trips", params={"origin": "Pune", "destination": "Goa", "max_fare": "0800"})
         self.assertEqual(lz_resp.status_code, 200)

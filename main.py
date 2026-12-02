@@ -185,6 +185,8 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+_LOG_ESCAPE = str.maketrans({"\r": "\\r", "\n": "\\n", "\u2028": "\\u2028", "\u2029": "\\u2029"})
+
 
 @app.middleware("http")
 async def process_time_middleware(
@@ -203,19 +205,21 @@ async def process_time_middleware(
     finally:
         elapsed = time.perf_counter() - start
         status_code = response.status_code if response is not None else 500
+        safe_method = request.method.translate(_LOG_ESCAPE)
+        safe_path = request.url.path.translate(_LOG_ESCAPE)
         if response is not None:
             response.headers["X-Process-Time"] = f"{elapsed:.6f}"
         if error_exc is not None:
             logger.error(
                 "%s %s -> %s (%.6fs) error=%s",
-                request.method,
-                request.url.path,
+                safe_method,
+                safe_path,
                 status_code,
                 elapsed,
                 type(error_exc).__name__,
             )
         else:
-            logger.info("%s %s -> %s (%.6fs)", request.method, request.url.path, status_code, elapsed)
+            logger.info("%s %s -> %s (%.6fs)", safe_method, safe_path, status_code, elapsed)
     return response
 
 
