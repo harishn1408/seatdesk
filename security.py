@@ -27,12 +27,15 @@ def _resolve_jwt_secret() -> str:
     db_url = (os.getenv("DATABASE_URL") or "sqlite:///./seatdesk.db").strip().lower()
     is_local_demo = env_name in _LOCAL_ENVS and db_url.startswith("sqlite")
     configured = (os.getenv("JWT_SECRET") or "").strip()
-    if configured and (is_local_demo or configured != _DEV_FALLBACK_JWT_SECRET):
+    if configured and (
+        is_local_demo
+        or (configured != _DEV_FALLBACK_JWT_SECRET and len(configured.encode("utf-8")) >= 32)
+    ):
         return configured
     if is_local_demo:
         # shortcut: allow dev fallback only for local SQLite demo/tests across workers
         return _DEV_FALLBACK_JWT_SECRET
-    raise RuntimeError("JWT_SECRET must be set to a private secret outside local SQLite development")
+    raise RuntimeError("JWT_SECRET must be set to a private >=32-byte secret outside local SQLite development")
 
 
 JWT_SECRET = _resolve_jwt_secret()

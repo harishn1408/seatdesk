@@ -54,12 +54,14 @@ def extract_trip_query(text: str) -> TripQuery:
                     response_schema=TripQuery,
                     system_instruction=(
                         "Extract origin, destination, max_fare_inr, and bus_type "
-                        "(AC Sleeper, AC Seater, or Non-AC Seater) from the request."
+                        "(AC Sleeper, AC Seater, or Non-AC Seater) from the request. "
+                        "Use null when a filter is absent."
                     ),
                 ),
             )
         except Exception as exc:
-            logger.exception("Gemini trip query extraction failed")
+            single_line_err = " ".join(str(exc).splitlines())
+            logger.error("Gemini trip query extraction failed (%s): %s", type(exc).__name__, single_line_err)
             raise LLMParseError("AI search provider request failed") from exc
         return _validate_trip_query_json(getattr(response, "text", None) or "", "Gemini")
 

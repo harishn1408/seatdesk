@@ -844,8 +844,10 @@ function syncSessionStatusOnLoad() {
     .then(res => {
       if (res.status === 200 && res.data && res.data.email) {
         updateSessionIndicator(`Signed in: ${res.data.email} (${res.data.role})`);
-      } else {
+      } else if (res.status === 401) {
         clearStoredSession();
+      } else {
+        updateSessionIndicator("Session stored (unverified)");
       }
     })
     .catch(() => {

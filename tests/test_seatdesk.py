@@ -363,51 +363,71 @@ class TestSeatDeskCheckpoints(unittest.TestCase):
 
     def test_gemini_mode_error_maps_to_502(self):
         seen_models: list[object] = []
+        seen_instructions: list[object] = []
 
-        class _FakeModels:
-            def generate_content(self, **kwargs: object) -> object:
-                seen_models.append(kwargs.get("model"))
-                raise RuntimeError("simulated Gemini outage")
+        def _fake_config(**kwargs: object) -> object:
+            seen_instructions.append(kwargs.get("system_instruction"))
+            return types.SimpleNamespace(**kwargs)
 
-        class _FakeClient:
-            def __init__(self, **_kwargs: object) -> None:
-                self.models = _FakeModels()
+        fake_types = types.SimpleNamespace(GenerateContentConfig=_fake_config)
 
-        fake_types = types.SimpleNamespace(GenerateContentConfig=lambda **_kwargs: object())
-        fake_genai = types.SimpleNamespace(Client=_FakeClient, types=fake_types)
-        fake_google = types.SimpleNamespace(genai=fake_genai)
+        def _mock_modules(handler: object) -> dict[str, object]:
+            class _Models:
+                def generate_content(self, **kwargs: object) -> object:
+                    seen_models.append(kwargs.get("model"))
+                    return handler()  # type: ignore[operator]
+
+            class _Client:
+                def __init__(self, **_kwargs: object) -> None:
+                    self.models = _Models()
+
+            fake_genai = types.SimpleNamespace(Client=_Client, types=fake_types)
+            return {
+                "google": types.SimpleNamespace(genai=fake_genai),
+                "google.genai": fake_genai,
+                "google.genai.types": fake_types,
+            }
+
+        def _raise_outage() -> object:
+            raise RuntimeError("simulated Gemini outage")
+
+        gemini_env = {"LLM_MODE": "gemini", "GEMINI_API_KEY": "test-key"}
         with self.assertLogs("seatdesk", level="ERROR") as gem_logs:
-            with patch.dict(os.environ, {"LLM_MODE": "gemini", "GEMINI_API_KEY": "test-key"}), patch.dict(
-                sys.modules,
-                {"google": fake_google, "google.genai": fake_genai, "google.genai.types": fake_types},
-            ):
+            with patch.dict(os.environ, gemini_env), patch.dict(sys.modules, _mock_modules(_raise_outage)):
                 resp = client.post("/ai/search", json={"query": "Pune to Goa"})
         self.assertEqual(resp.status_code, 502)
         self.assertEqual(resp.json()["detail"], "AI search provider request failed")
         self.assertNotIn("simulated Gemini outage", resp.text)
-        self.assertTrue(any("simulated Gemini outage" in msg for msg in gem_logs.output))
+        self.assertEqual(len(gem_logs.output), 1)
+        self.assertNotIn("\n", gem_logs.output[0])
+        self.assertIn("simulated Gemini outage", gem_logs.output[0])
 
-        class _NullModels:
-            def generate_content(self, **kwargs: object) -> object:
-                seen_models.append(kwargs.get("model"))
-                return types.SimpleNamespace(
+        with patch.dict(os.environ, gemini_env), patch.dict(
+            sys.modules,
+            _mock_modules(
+                lambda: types.SimpleNamespace(
                     text='{"origin": null, "destination": null, "max_fare_inr": null, "bus_type": null}'
                 )
-
-        class _NullClient:
-            def __init__(self, **_kwargs: object) -> None:
-                self.models = _NullModels()
-
-        null_genai = types.SimpleNamespace(Client=_NullClient, types=fake_types)
-        null_google = types.SimpleNamespace(genai=null_genai)
-        with patch.dict(os.environ, {"LLM_MODE": "gemini", "GEMINI_API_KEY": "test-key"}), patch.dict(
-            sys.modules,
-            {"google": null_google, "google.genai": null_genai, "google.genai.types": fake_types},
+            ),
         ):
             null_resp = client.post("/ai/search", json={"query": "hello there"})
         self.assertEqual(null_resp.status_code, 502)
         self.assertEqual(null_resp.json()["detail"], "Could not understand trip search query")
-        self.assertEqual(seen_models, ["gemini-3.5-flash-lite", "gemini-3.5-flash-lite"])
+
+        with patch.dict(os.environ, gemini_env), patch.dict(
+            sys.modules,
+            _mock_modules(
+                lambda: types.SimpleNamespace(
+                    text='{"origin": "Pune", "destination": "Goa", "max_fare_inr": 800, "bus_type": null}'
+                )
+            ),
+        ):
+            ok_resp = client.post("/ai/search", json={"query": "Pune to Goa under 800"})
+        self.assertEqual(ok_resp.status_code, 200)
+        self.assertEqual(ok_resp.json()["total"], 2)
+        self.assertEqual([item["id"] for item in ok_resp.json()["trips"]], [42, 43])
+        self.assertEqual(seen_models, ["gemini-3.5-flash-lite"] * 3)
+        self.assertTrue(all("null" in str(instr).lower() for instr in seen_instructions))
 
     def test_multiprocess_booking_capacity_and_pg_locks(self):
         from sqlalchemy.dialects import postgresql
@@ -630,8 +650,22 @@ class TestSeatDeskCheckpoints(unittest.TestCase):
         with patch.dict(os.environ, {"DATABASE_URL": "postgresql://user:pass@host/db", "JWT_SECRET": ""}, clear=False):
             with self.assertRaises(RuntimeError):
                 security._resolve_jwt_secret()
-        with patch.dict(os.environ, {"SEATDESK_ENV": "production", "JWT_SECRET": "prod-private-secret-value"}, clear=False):
-            self.assertEqual(security._resolve_jwt_secret(), "prod-private-secret-value")
+        for short_env in (
+            {"SEATDESK_ENV": "production", "JWT_SECRET": "prod-private-secret-value"},
+            {"DATABASE_URL": "postgresql://user:pass@host/db", "JWT_SECRET": "a" * 31},
+        ):
+            with patch.dict(os.environ, short_env, clear=False):
+                with self.assertRaises(RuntimeError):
+                    security._resolve_jwt_secret()
+        valid_prod_secret = "prod-private-secret-key-at-least-32-bytes"
+        for valid_env in (
+            {"SEATDESK_ENV": "production", "JWT_SECRET": valid_prod_secret},
+            {"DATABASE_URL": "postgresql://user:pass@host/db", "JWT_SECRET": valid_prod_secret},
+        ):
+            with patch.dict(os.environ, valid_env, clear=False):
+                self.assertEqual(security._resolve_jwt_secret(), valid_prod_secret)
+        with patch.dict(os.environ, {"SEATDESK_ENV": "development", "DATABASE_URL": "sqlite:///./seatdesk.db", "JWT_SECRET": ""}, clear=False):
+            self.assertEqual(security._resolve_jwt_secret(), security._DEV_FALLBACK_JWT_SECRET)
 
         db_path = Path(_TMP_DIR.name) / "test_seatdesk.db"
         r1_sql = (ROOT_DIR / "sql" / "reports.sql").read_text(encoding="utf-8").split(";")[0].strip()
