@@ -1627,6 +1627,13 @@ class TestSeatDeskCheckpoints(unittest.TestCase):
                 self.assertEqual(security._resolve_jwt_secret(), valid_prod_secret)
         with patch.dict(os.environ, {"SEATDESK_ENV": "development", "DATABASE_URL": "sqlite:///./seatdesk.db", "JWT_SECRET": ""}, clear=False):
             self.assertEqual(security._resolve_jwt_secret(), security._DEV_FALLBACK_JWT_SECRET)
+        with patch.dict(
+            os.environ,
+            {"SEATDESK_ENV": "development", "DATABASE_URL": "sqlite:///./seatdesk.db", "JWT_SECRET": "x" * 31},
+            clear=False,
+        ):
+            with self.assertRaises(RuntimeError):
+                security._resolve_jwt_secret()
 
         db_path = Path(_TMP_DIR.name) / "test_seatdesk.db"
         r1_sql = (ROOT_DIR / "sql" / "reports.sql").read_text(encoding="utf-8").split(";")[0].strip()
