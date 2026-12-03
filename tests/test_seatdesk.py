@@ -135,9 +135,19 @@ class TestSeatDesk(unittest.TestCase):
         verify_spy.assert_called_once_with("wrong", security.DUMMY_PASSWORD_HASH)
 
     def test_advisory_search(self):
+        with db_module.SessionLocal() as db:
+            bookings_before = int(db.scalar(select(func.count()).select_from(Booking)) or 0)
+            ledger_before = int(db.scalar(select(func.count()).select_from(LedgerEntry)) or 0)
+
         response = client.get("/advisories/search?q=child+ticket")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()[0]["id"], 7)
+
+        with db_module.SessionLocal() as db:
+            bookings_after = int(db.scalar(select(func.count()).select_from(Booking)) or 0)
+            ledger_after = int(db.scalar(select(func.count()).select_from(LedgerEntry)) or 0)
+        self.assertEqual(bookings_after, bookings_before)
+        self.assertEqual(ledger_after, ledger_before)
 
     def test_login_long_password(self):
         response = client.post(
@@ -497,6 +507,7 @@ class TestSeatDesk(unittest.TestCase):
         parser = _IndexInspector()
         parser.feed(index_html)
 
+        self.assertIn("Informational guidance only", index_html)
         required_ids = {
             "auth-tab-login",
             "auth-tab-register",
