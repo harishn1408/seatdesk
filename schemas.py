@@ -16,7 +16,7 @@ NoNulStr = Annotated[str, AfterValidator(ensure_no_nul)]
 
 class RegisterRequest(BaseModel):
     email: NoNulStr = Field(min_length=1, max_length=255)
-    password: str
+    password: str = Field(min_length=8, max_length=72)
     full_name: NoNulStr = Field(min_length=1, max_length=100)
 
     @field_validator("email")
@@ -38,21 +38,30 @@ class RegisterRequest(BaseModel):
     @field_validator("password")
     @classmethod
     def validate_password(cls, value: str) -> str:
-        if len(value) < 8:
-            raise ValueError("Password must be at least 8 characters")
-        if len(value.encode("utf-8")) > 72:
+        try:
+            encoded = value.encode("utf-8")
+        except UnicodeEncodeError as exc:
+            raise ValueError("Password must be valid UTF-8") from exc
+        if len(encoded) > 72:
             raise ValueError("Password must not exceed 72 bytes")
         return value
 
 
 class LoginRequest(BaseModel):
-    email: NoNulStr = Field(min_length=1)
-    password: str
+    email: NoNulStr = Field(min_length=1, max_length=255)
+    password: str = Field(json_schema_extra={"maxLength": 4096})
 
     @field_validator("email")
     @classmethod
     def normalize_email(cls, value: str) -> str:
         return value.strip().lower()
+
+    @field_validator("password", mode="before")
+    @classmethod
+    def limit_password_length(cls, value: object) -> object:
+        if isinstance(value, str) and len(value) > 4096:
+            raise ValueError("Password must not exceed 4096 characters")
+        return value
 
 
 class TokenResponse(BaseModel):
@@ -140,10 +149,10 @@ class TimetableEntry(BaseModel):
 
 
 class TripQuery(BaseModel):
-    origin: NoNulStr | None = None
-    destination: NoNulStr | None = None
+    origin: NoNulStr | None = Field(default=None, max_length=50)
+    destination: NoNulStr | None = Field(default=None, max_length=50)
     max_fare_inr: StrictInt | None = None
-    bus_type: NoNulStr | None = None
+    bus_type: NoNulStr | None = Field(default=None, max_length=20)
 
     @field_validator("origin", "destination", "bus_type")
     @classmethod

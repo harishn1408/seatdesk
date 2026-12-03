@@ -1,4 +1,5 @@
 """SeatDesk FastAPI application covering Part B booking API and Part C search/timetable."""
+from collections import OrderedDict, deque
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 import json
@@ -70,6 +71,13 @@ logger = logging.getLogger("seatdesk")
 ACTIVE_SEAT_STATUSES = ("held", "confirmed", "boarded", "completed")
 _BOOKING_LOCK = threading.Lock()
 _ModelT = TypeVar("_ModelT", bound=Any)
+MAX_REQUEST_BODY_BYTES = 64 * 1024
+_PUBLIC_RATE_LIMIT_RULES = {
+    ("POST", "/auth/login"): (30, 60),
+    ("POST", "/auth/register"): (20, 60),
+    ("POST", "/ai/search"): (20, 60),
+}
+_MAX_RATE_LIMIT_BUCKETS = 4096
 
 
 @contextmanager
@@ -193,8 +201,125 @@ class _InnerExceptionMiddleware:
             await response(scope, receive, send)
 
 
-# Add innermost-to-outermost: _InnerExceptionMiddleware -> CORSMiddleware -> process_time_middleware.
+class _RequestBodyLimitMiddleware:
+    def __init__(self, asgi_app: Callable[..., Awaitable[None]]) -> None:
+        self.app = asgi_app
+
+    async def __call__(
+        self,
+        scope: dict[str, Any],
+        receive: Callable[..., Awaitable[dict[str, Any]]],
+        send: Callable[..., Awaitable[None]],
+    ) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        body = bytearray()
+        while True:
+            message = await receive()
+            if message["type"] == "http.disconnect":
+                return
+            if message["type"] != "http.request":
+                continue
+            chunk = message.get("body", b"")
+            if len(body) + len(chunk) > MAX_REQUEST_BODY_BYTES:
+                response = JSONResponse(
+                    {"detail": "Request body too large"},
+                    status_code=http_status.HTTP_413_CONTENT_TOO_LARGE,
+                )
+                await response(scope, receive, send)
+                return
+            body.extend(chunk)
+            if not message.get("more_body", False):
+                break
+
+        body_bytes = bytes(body)
+        body_sent = False
+
+        async def replay_body() -> dict[str, Any]:
+            nonlocal body_sent
+            if not body_sent:
+                body_sent = True
+                return {"type": "http.request", "body": body_bytes, "more_body": False}
+            return await receive()
+
+        await self.app(scope, replay_body, send)
+
+
+class _PublicRateLimitMiddleware:
+    def __init__(self, asgi_app: Callable[..., Awaitable[None]]) -> None:
+        self.app = asgi_app
+        self._lock = threading.Lock()
+        self._requests: OrderedDict[tuple[str, str], deque[float]] = OrderedDict()
+
+    def _record_request(
+        self,
+        key: tuple[str, str],
+        limit: int,
+        window_seconds: int,
+    ) -> float | None:
+        now = time.monotonic()
+        cutoff = now - window_seconds
+        with self._lock:
+            requests = self._requests.get(key)
+            if requests is not None:
+                while requests and requests[0] <= cutoff:
+                    requests.popleft()
+                if not requests:
+                    del self._requests[key]
+                    requests = None
+
+            if requests is None:
+                if len(self._requests) >= _MAX_RATE_LIMIT_BUCKETS:
+                    self._requests.popitem(last=False)
+                requests = deque()
+                self._requests[key] = requests
+            else:
+                self._requests.move_to_end(key)
+
+            if len(requests) >= limit:
+                return requests[0] + window_seconds - now
+            requests.append(now)
+            return None
+
+    async def __call__(
+        self,
+        scope: dict[str, Any],
+        receive: Callable[..., Awaitable[dict[str, Any]]],
+        send: Callable[..., Awaitable[None]],
+    ) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        rule = _PUBLIC_RATE_LIMIT_RULES.get((scope["method"], scope["path"]))
+        if rule is not None:
+            limit, window_seconds = rule
+            client = scope.get("client")
+            client_ip = str(client[0]) if client else "unknown"
+            retry_after = self._record_request(
+                (client_ip, scope["path"]),
+                limit,
+                window_seconds,
+            )
+            if retry_after is not None:
+                response = JSONResponse(
+                    {"detail": "Rate limit exceeded"},
+                    status_code=http_status.HTTP_429_TOO_MANY_REQUESTS,
+                    headers={"Retry-After": str(max(1, math.ceil(retry_after)))},
+                )
+                await response(scope, receive, send)
+                return
+
+        await self.app(scope, receive, send)
+
+
+# Add innermost-to-outermost: _InnerExceptionMiddleware -> _RequestBodyLimitMiddleware
+# -> _PublicRateLimitMiddleware -> CORSMiddleware -> process_time_middleware.
 app.add_middleware(_InnerExceptionMiddleware)
+app.add_middleware(_RequestBodyLimitMiddleware)
+app.add_middleware(_PublicRateLimitMiddleware)
 
 CORS_ORIGINS = ["http://localhost:5500"]
 app.add_middleware(
@@ -269,6 +394,19 @@ def append_booking_notification(
     )
     with NOTIFICATION_LOG.open("a", encoding="utf-8") as handle:
         handle.write(line)
+
+
+def _append_booking_notification_best_effort(
+    booking_id: int,
+    trip_id: int,
+    passenger_id: int,
+    seats: int,
+    amount_inr: int,
+) -> None:
+    try:
+        append_booking_notification(booking_id, trip_id, passenger_id, seats, amount_inr)
+    except OSError:
+        logger.exception("Could not write notification for booking %s", booking_id)
 
 
 def _booked_seats_by_trip(db: Session, trip_ids: list[int] | None = None) -> dict[int, int]:
@@ -390,9 +528,9 @@ def get_me(current_user: User = Depends(get_current_user)) -> User:
 
 @app.get("/trips", response_model=TripPage)
 def list_trips(
-    origin: NoNulStr | None = None,
-    destination: NoNulStr | None = None,
-    bus_type: NoNulStr | None = None,
+    origin: NoNulStr | None = Query(default=None, max_length=50),
+    destination: NoNulStr | None = Query(default=None, max_length=50),
+    bus_type: NoNulStr | None = Query(default=None, max_length=20),
     max_fare: int | None = Query(default=None, gt=0),
     page: int = Query(default=1, ge=1),
     limit: int = Query(default=10, ge=1, le=50),
@@ -443,7 +581,7 @@ def create_booking(
         db.refresh(booking)
 
         background_tasks.add_task(
-            append_booking_notification,
+            _append_booking_notification_best_effort,
             booking.id,
             booking.trip_id,
             booking.passenger_id,
@@ -455,7 +593,7 @@ def create_booking(
 
 @app.get("/bookings", response_model=BookingPage)
 def list_bookings(
-    status: NoNulStr | None = None,
+    status: NoNulStr | None = Query(default=None, max_length=20),
     page: int = Query(default=1, ge=1),
     limit: int = Query(default=10, ge=1, le=50),
     current_user: User = Depends(require_roles("passenger", "operator")),
@@ -631,8 +769,8 @@ def release_stale_holds(
 @app.get("/routes/{route_id}/timetable", response_model=list[TimetableEntry])
 def get_route_timetable(
     route_id: int,
-    operator_a: str = Query(...),
-    operator_b: str = Query(...),
+    operator_a: str = Query(..., max_length=50),
+    operator_b: str = Query(..., max_length=50),
     db: Session = Depends(get_db),
 ) -> list[TimetableEntry]:
     _get_by_id_or_404(db, Route, route_id, "Route not found")
@@ -686,7 +824,7 @@ def ai_search(payload: AISearchRequest, db: Session = Depends(get_db)) -> AISear
 
 @app.get("/advisories/search", response_model=list[AdvisorySearchHit])
 def search_advisories(
-    q: str = Query(..., min_length=3),
+    q: str = Query(..., min_length=3, max_length=1000),
     top_k: int = Query(default=3, ge=1, le=8),
 ) -> list[AdvisorySearchHit]:
     if len(q.strip()) < 3:

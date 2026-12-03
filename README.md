@@ -57,24 +57,26 @@ Open `http://localhost:5500` in your browser (API docs are available at `http://
 | Method & Path | Role | Success | Failure cases |
 | --- | --- | --- | --- |
 | `GET /health` | anyone | `200` `{"status": "ok"}` | — |
-| `POST /auth/register` | anyone | `201` `{"access_token", "token_type"}` | `400` email exists; `422` missing field or password `< 8` chars / `> 72` bytes |
-| `POST /auth/login` | anyone | `200` `{"access_token", "token_type"}` | `401` `Wrong email or password`; `422` missing field |
+| `POST /auth/register` | anyone | `201` `{"access_token", "token_type"}` | `400` email exists; `422` missing field or password `< 8` chars / `> 72` bytes; `429` rate limit |
+| `POST /auth/login` | anyone | `200` `{"access_token", "token_type"}` | `401` `Wrong email or password`; `422` missing or oversized field; `429` rate limit |
 | `GET /auth/me` | signed-in user | `200` `{id, email, full_name, role}` | `401` missing, invalid, or expired token |
-| `GET /trips` | anyone | `200` paged future trips (`items`, `total`, `page`, `limit`) | `422` invalid query constraint |
+| `GET /trips` | anyone | `200` paged future trips (`items`, `total`, `page`, `limit`) | `422` invalid query constraint or text filter over its field limit |
 | `GET /trips/{trip_id}` | anyone | `200` one trip with `seats_left` | `404` unknown trip |
 | `POST /bookings` | `passenger` | `201` new held booking | `401`, `403`, `422`, `404`, `400` departed or insufficient seats |
-| `GET /bookings` | `passenger` (own), `operator` (all) | `200` paged bookings | `401`; `403` for `conductor` |
+| `GET /bookings` | `passenger` (own), `operator` (all) | `200` paged bookings | `401`; `403` for `conductor`; `422` status longer than 20 characters |
 | `POST /bookings/{booking_id}/pay` | `passenger` (owner) | `200` confirmed booking | `401`; `403` not owner/role; `400` not `held`; `404` |
 | `PATCH /bookings/{booking_id}/status` | `operator`, `conductor` | `200` updated booking | `401`; `403`; `422` invalid status literal; `400` invalid move; `404` |
 | `POST /bookings/{booking_id}/cancel` | `passenger` (owner) | `200` `{"id", "status": "cancelled", "refund_inr"}` | `401`; `403` not owner/role; `400` not cancellable; `404` |
 | `GET /operator/summary` | `operator` | `200` revenue, status counts, busiest route | `401`; `403` other roles |
 | `POST /operator/release-stale-holds` | `operator` | `200` `{"released", "booking_ids"}` | `401`; `403` other roles |
-| `GET /routes/{route_id}/timetable` | anyone | `200` merged operator trip list | `404` unknown route; `422` missing `operator_a` or `operator_b` |
-| `POST /ai/search` | anyone | `200` `{parsed, total, trips}` | `422` invalid body; `502` empty or invalid model reply |
-| `GET /advisories/search` | anyone | `200` ranked `[{id, title, score}]` | `422` `q` missing / `< 3` chars or `top_k` outside `1..8` |
+| `GET /routes/{route_id}/timetable` | anyone | `200` merged operator trip list | `404` unknown route; `422` missing or over-50-character `operator_a` / `operator_b` |
+| `POST /ai/search` | anyone | `200` `{parsed, total, trips}` | `422` invalid body; `429` rate limit; `502` empty or invalid model reply |
+| `GET /advisories/search` | anyone | `200` ranked `[{id, title, score}]` | `422` `q` missing / outside `3..1000` chars or `top_k` outside `1..8` |
 
 Behavior notes:
-- `POST /bookings` creates a new `held` booking on every accepted call and appends to `notifications.log` via a best-effort post-response background task (without payload deduplication, so retries after a lost response can create another booking); repeat `pay`, `cancel`, and `status` transitions reject with `400`, repeat `register` rejects with `400`, and repeat `release-stale-holds` returns `released=0`.
+- All request bodies are limited to 64 KiB (`413` when exceeded). Login email is limited to 255 characters and login password to 4096; registration passwords are limited to 8–72 characters and 72 UTF-8 bytes. Trip origin/destination filters are limited to 50 characters, bus type to 20, and advisory queries to 1000.
+- In-process per-client rate limits are 30 `POST /auth/login`, 20 `POST /auth/register`, and 20 `POST /ai/search` requests per 60 seconds; excess requests return `429` with `Retry-After`. Counters are process-local and reset on restart, so multi-worker or proxied deployments need a shared gateway limiter and correctly trusted client IP forwarding.
+- `POST /bookings` creates a new `held` booking on every accepted call and appends to `notifications.log` via a best-effort post-response background task; write failures are logged without changing the committed booking response. There is no payload deduplication, so retries after a lost response can create another booking. Repeat `pay`, `cancel`, and `status` transitions reject with `400`, repeat `register` rejects with `400`, and repeat `release-stale-holds` returns `released=0`.
 - Simulation clock & hold expiry: `DESK_NOW` (`2026-12-01 09:00:00`) is fixed, so new holds take `created_at = DESK_NOW`, never expire on wall-clock time alone, and stale holds (`created_at < '2026-12-01 08:45:00'`, strictly more than 15 minutes old) are released only when an operator calls `POST /operator/release-stale-holds`.
 - `GET /bookings?status=<value>` filters on any non-empty trimmed string and returns `200` with `total=0` and `items=[]` for unknown status values rather than `422`.
 - `GET /operator/summary` returns `busiest_route_seats=0` and picks the lowest `route_id` (`"Bengaluru to Chennai"` on seeded routes) when no non-cancelled bookings exist, or `""` with `0` if the `routes` table is empty.
