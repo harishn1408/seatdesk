@@ -18,6 +18,7 @@ load_dotenv()
 
 _DEV_FALLBACK_JWT_SECRET = "seatdesk-dev-secret-key-at-least-32-chars"
 _LOCAL_ENVS = {"", "dev", "development", "local", "test"}
+MAX_JWT_EXPIRE_MINUTES = 7 * 24 * 60
 
 
 def _resolve_jwt_secret() -> str:
@@ -44,7 +45,24 @@ def _resolve_jwt_secret() -> str:
 
 
 JWT_SECRET = _resolve_jwt_secret()
-JWT_EXPIRE_MINUTES = int(os.getenv("JWT_EXPIRE_MINUTES") or "60")
+
+
+def _parse_jwt_expire_minutes(value: str | None) -> int:
+    """Validate the configured access-token lifetime in minutes."""
+    try:
+        minutes = int(value or "60")
+    except ValueError as exc:
+        raise RuntimeError(
+            f"JWT_EXPIRE_MINUTES must be an integer from 1 to {MAX_JWT_EXPIRE_MINUTES}"
+        ) from exc
+    if not 1 <= minutes <= MAX_JWT_EXPIRE_MINUTES:
+        raise RuntimeError(
+            f"JWT_EXPIRE_MINUTES must be from 1 to {MAX_JWT_EXPIRE_MINUTES}"
+        )
+    return minutes
+
+
+JWT_EXPIRE_MINUTES = _parse_jwt_expire_minutes(os.getenv("JWT_EXPIRE_MINUTES"))
 JWT_ALGORITHM = "HS256"
 DUMMY_PASSWORD_HASH = "$2b$12$Cxgfrn7M.AaB8HL8Ity93ujGJfjNGwwxC2Ewp1Rs/Cltm3X5.folK"
 

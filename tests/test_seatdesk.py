@@ -242,6 +242,16 @@ class TestSeatDesk(unittest.TestCase):
         self.assertEqual(bad.status_code, 400)
         self.assertIsNone(bad.headers.get("access-control-allow-origin"))
 
+    def test_cors_origin_configuration(self):
+        self.assertEqual(main._resolve_cors_origins(None), ["http://localhost:5500"])
+        self.assertEqual(
+            main._resolve_cors_origins(" https://desk.example, https://admin.example/ "),
+            ["https://desk.example", "https://admin.example"],
+        )
+        for value in ("", " , ", "*"):
+            with self.subTest(value=value), self.assertRaises(RuntimeError):
+                main._resolve_cors_origins(value)
+
     def test_timetable(self):
         response = client.get("/routes/1/timetable?operator_a=Coastline%20Express&operator_b=Highway%20Kings")
         self.assertEqual(response.status_code, 200)
@@ -252,6 +262,31 @@ class TestSeatDesk(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["total"], 2)
         self.assertEqual([x["id"] for x in response.json()["trips"]], [42, 43])
+
+    def test_ai_search_rejects_partial_unsupported_routes(self):
+        for query in ("Pune to Delhi", "Delhi to Pune"):
+            with self.subTest(query=query):
+                response = client.post("/ai/search", json={"query": query})
+                self.assertEqual(response.status_code, 502)
+                self.assertEqual(response.json()["detail"], "Could not understand trip search query")
+
+        supported_destination = client.post(
+            "/ai/search",
+            json={"query": "cheap bus to Bengaluru within 600 rupees"},
+        )
+        self.assertEqual(supported_destination.status_code, 200)
+        self.assertEqual(supported_destination.json()["parsed"]["destination"], "Bengaluru")
+
+    def test_jwt_expiry_configuration_bounds(self):
+        self.assertEqual(security._parse_jwt_expire_minutes(None), 60)
+        self.assertEqual(security._parse_jwt_expire_minutes("1"), 1)
+        self.assertEqual(
+            security._parse_jwt_expire_minutes(str(security.MAX_JWT_EXPIRE_MINUTES)),
+            security.MAX_JWT_EXPIRE_MINUTES,
+        )
+        for value in ("invalid", "0", "-1", str(security.MAX_JWT_EXPIRE_MINUTES + 1)):
+            with self.subTest(value=value), self.assertRaises(RuntimeError):
+                security._parse_jwt_expire_minutes(value)
 
     def test_booking_lifecycle(self):
         response = client.post("/bookings", json={"trip_id": 22, "seats": 1}, headers={"Authorization": "Bearer " + self._token})
@@ -508,6 +543,8 @@ class TestSeatDesk(unittest.TestCase):
         parser.feed(index_html)
 
         self.assertIn("Informational guidance only", index_html)
+        self.assertIn('name="seatdesk-api-base"', index_html)
+        self.assertIn("unsupported city are rejected instead of broadened", index_html)
         required_ids = {
             "auth-tab-login",
             "auth-tab-register",
@@ -553,6 +590,7 @@ class TestSeatDesk(unittest.TestCase):
         combined_js = f"{api_js}\n{app_js}"
         self.assertNotIn("innerHTML", combined_js)
         self.assertIn("http://127.0.0.1:8000", api_js)
+        self.assertIn('meta[name="seatdesk-api-base"]', api_js)
         self.assertIn("page=", api_js)
         self.assertIn("/auth/register", api_js)
         self.assertIn("registerRequest", api_js)
