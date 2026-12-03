@@ -17,7 +17,7 @@ from unittest.mock import patch
 from pathlib import Path
 
 import jwt
-from sqlalchemy import select
+from sqlalchemy import delete, func, select
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT_DIR))
@@ -46,7 +46,7 @@ import db as db_module
 from llm_client import LLMParseError, extract_trip_query
 from load_seed import load
 import main
-from models import LedgerEntry
+from models import Booking, LedgerEntry
 import security
 
 main.NOTIFICATION_LOG = Path(_TMP_DIR.name) / "notifications.log"
@@ -73,6 +73,40 @@ class TestSeatDesk(unittest.TestCase):
         response = client.get("/health")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), {"status": "ok"})
+
+    def test_request_body_size_limit(self):
+        body = b'{"email":"a@mail.test","password":"' + b"a" * main.MAX_REQUEST_BODY_BYTES + b'"}'
+        response = client.post(
+            "/auth/login",
+            content=body,
+            headers={
+                "Content-Type": "application/json",
+                "Origin": "http://localhost:5500",
+            },
+        )
+        self.assertEqual(response.status_code, 413)
+        self.assertEqual(response.json(), {"detail": "Request body too large"})
+        self.assertEqual(response.headers.get("access-control-allow-origin"), "http://localhost:5500")
+
+    def test_public_endpoint_rate_limits_are_per_client(self):
+        limited_client = TestClient(main.app, client=("198.51.100.73", 50000))
+        other_client = TestClient(main.app, client=("198.51.100.74", 50000))
+        try:
+            for (method, path), (limit, window_seconds) in main._PUBLIC_RATE_LIMIT_RULES.items():
+                for _ in range(limit):
+                    response = limited_client.request(method, path, json={})
+                    self.assertEqual(response.status_code, 422, response.text)
+
+                limited = limited_client.request(method, path, json={})
+                self.assertEqual(limited.status_code, 429)
+                self.assertGreaterEqual(int(limited.headers["Retry-After"]), 1)
+                self.assertLessEqual(int(limited.headers["Retry-After"]), window_seconds)
+
+            self.assertEqual(limited_client.get("/health").status_code, 200)
+            self.assertEqual(other_client.post("/auth/login", json={}).status_code, 422)
+        finally:
+            limited_client.close()
+            other_client.close()
 
     def test_removed_extra_health_route(self):
         response = client.get("/health/db")
@@ -111,6 +145,17 @@ class TestSeatDesk(unittest.TestCase):
             json={"email": "aarav@mail.test", "password": "a" * 73},
         )
         self.assertEqual(response.status_code, 401)
+        long_email = client.post(
+            "/auth/login",
+            json={"email": "a" * 256, "password": "Password123"},
+        )
+        long_password = client.post(
+            "/auth/login",
+            json={"email": "aarav@mail.test", "password": "a" * 4097},
+        )
+        self.assertEqual(long_email.status_code, 422)
+        self.assertEqual(long_password.status_code, 422)
+        self.assertFalse(security.verify_password("a" * 100_000, security.DUMMY_PASSWORD_HASH))
         self.assertFalse(security.verify_password("\ud800", security.DUMMY_PASSWORD_HASH))
         for email_addr in ("aarav@mail.test", "missing.user@mail.test"):
             bad_pw = client.post(
@@ -209,6 +254,33 @@ class TestSeatDesk(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["status"], "boarded")
 
+    def test_notification_write_failure_does_not_fail_booking(self):
+        with db_module.SessionLocal() as db:
+            last_booking_id = int(db.scalar(select(func.max(Booking.id))) or 0)
+        trips = client.get("/trips?limit=50").json()["items"]
+        trip_id = next(item["id"] for item in trips if item["seats_left"] > 0)
+
+        try:
+            with patch(
+                "main.append_booking_notification",
+                side_effect=OSError("simulated notification write failure"),
+            ):
+                with self.assertLogs(main.logger, level="ERROR") as captured:
+                    response = client.post(
+                        "/bookings",
+                        json={"trip_id": trip_id, "seats": 1},
+                        headers={"Authorization": "Bearer " + self._token},
+                    )
+
+            self.assertEqual(response.status_code, 201)
+            self.assertIn("Could not write notification for booking", captured.output[0])
+            with db_module.SessionLocal() as db:
+                self.assertIsNotNone(db.get(Booking, response.json()["id"]))
+        finally:
+            with db_module.SessionLocal() as db:
+                db.execute(delete(Booking).where(Booking.id > last_booking_id))
+                db.commit()
+
     def test_concurrent_pay_and_cancel_no_duplicate_ledger(self):
         headers = {"Authorization": "Bearer " + self._token}
         created = client.post("/bookings", json={"trip_id": 44, "seats": 1}, headers=headers)
@@ -275,6 +347,10 @@ class TestSeatDesk(unittest.TestCase):
             "/auth/register",
             json={"email": "valid.len@mail.test", "password": "Password123", "full_name": "b" * 101},
         )
+        long_password = client.post(
+            "/auth/register",
+            json={"email": "long.pw@mail.test", "password": "a" * 73, "full_name": "Valid Name"},
+        )
         short_pw = client.post(
             "/auth/register",
             json={"email": "short.pw@mail.test", "password": "short", "full_name": "Valid Name"},
@@ -294,6 +370,7 @@ class TestSeatDesk(unittest.TestCase):
         )
         self.assertEqual(long_email.status_code, 422)
         self.assertEqual(long_name.status_code, 422)
+        self.assertEqual(long_password.status_code, 422)
         self.assertEqual(short_pw.status_code, 422)
         self.assertEqual(nul_email.status_code, 422)
         self.assertEqual(nul_name.status_code, 422)
@@ -1565,6 +1642,8 @@ class TestSeatDeskCheckpoints(unittest.TestCase):
             '{"origin": "Pune", "destination": "Goa", "max_fare_inr": -50, "bus_type": null}',
             '{"origin": "Pune", "destination": "Goa", "max_fare_inr": true, "bus_type": null}',
             '{"origin": "Pu\\u0000ne", "destination": "Goa", "max_fare_inr": 800, "bus_type": null}',
+            '{"origin": "' + ("x" * 51) + '", "destination": "Goa", "max_fare_inr": 800, "bus_type": null}',
+            '{"origin": "Pune", "destination": "Goa", "max_fare_inr": 800, "bus_type": "' + ("x" * 21) + '"}',
         ):
             with patch("llm_client.mock_parse_trip_request", return_value=bad_json):
                 bad_ai = client.post("/ai/search", json={"query": "Pune to Goa"})
@@ -1576,6 +1655,19 @@ class TestSeatDeskCheckpoints(unittest.TestCase):
             "/trips?bus_type=AC%00Seater",
         ):
             self.assertEqual(client.get(nul_path).status_code, 422)
+        self.assertEqual(client.get("/trips", params={"origin": "x" * 51}).status_code, 422)
+        self.assertEqual(client.get("/trips", params={"bus_type": "x" * 21}).status_code, 422)
+        self.assertEqual(
+            client.get("/bookings", params={"status": "x" * 21}, headers=self._login_headers("aarav@mail.test")).status_code,
+            422,
+        )
+        self.assertEqual(
+            client.get(
+                "/routes/1/timetable",
+                params={"operator_a": "x" * 51, "operator_b": "Highway Kings"},
+            ).status_code,
+            422,
+        )
         self.assertEqual(
             client.get("/bookings?status=he%00ld", headers=self._login_headers("aarav@mail.test")).status_code,
             422,
@@ -1585,6 +1677,7 @@ class TestSeatDeskCheckpoints(unittest.TestCase):
             extract_trip_query("Pune to Goa under " + ("9" * 5000))
         self.assertEqual(client.post("/ai/search", json={"query": "a" * 1000}).status_code, 502)
         self.assertEqual(client.post("/ai/search", json={"query": "a" * 1001}).status_code, 422)
+        self.assertEqual(client.get("/advisories/search", params={"q": "a" * 1001}).status_code, 422)
 
         with patch(
             "llm_client.mock_parse_trip_request",
