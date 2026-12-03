@@ -79,6 +79,7 @@ Behavior notes:
 - `GET /bookings?status=<value>` filters on any non-empty trimmed string and returns `200` with `total=0` and `items=[]` for unknown status values rather than `422`.
 - `GET /operator/summary` returns `busiest_route_seats=0` and picks the lowest `route_id` (`"Bengaluru to Chennai"` on seeded routes) when no non-cancelled bookings exist, or `""` with `0` if the `routes` table is empty.
 - `GET /routes/{route_id}/timetable` deduplicates merged trips by `trip_id` when `operator_a` and `operator_b` name the same operator.
+- Policy-search advisories are searchable guidance only; they do not trigger booking actions or override API rules. Holds are released only by the operator endpoint above, and cancellation refunds use the fixed-clock formula below; the data model does not track actual departure delays.
 - Every HTTP request—including `OPTIONS` CORS preflights and unexpected JSON `500` errors—includes `X-Process-Time` and writes one request log record.
 
 ## Algorithms
