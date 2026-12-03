@@ -52,6 +52,12 @@ Open `http://localhost:5500` in your browser (API docs are available at `http://
 - **PostgreSQL**: Set `DATABASE_URL=postgresql+psycopg://<user>:<password>@<host>:5432/<db>` (with `psycopg[binary]` or `psycopg2-binary` installed) and replace `.env.example`'s `JWT_SECRET` with a private random secret of at least 32 UTF-8 bytes (non-SQLite startups reject the example dev secret and shorter values with `RuntimeError`). Because seeded rows insert explicit primary-key `id` values, PostgreSQL identity sequences must be synced after seeding; `load_seed.py` executes `SELECT setval(pg_get_serial_sequence('<table>', 'id'), COALESCE((SELECT MAX(id) FROM <table>), 1))` for all five tables automatically when `engine.dialect.name == "postgresql"`.
 - **Gemini**: Install `google-genai`, set `LLM_MODE=gemini`, and set `GEMINI_API_KEY` in `.env` (never commit `.env`).
 
+## Requirement interpretation
+
+The supplied `advisories.py` is used unchanged as required. Its sample text mentions automatic expiry of unpaid holds and full refunds for departures delayed by more than two hours. Those statements are searchable advisory content, not executable booking rules.
+
+For deterministic API behavior, the formal Part B requirements take precedence: holds are released only through `POST /operator/release-stale-holds`, and cancellations use the fixed-clock schedule (90% at least 24 hours before departure, 50% from 12 to under 24 hours, otherwise 0%). The data model does not record departure delays, so the API cannot calculate a delay-based refund. `GET /advisories/search` only returns ranked guidance; it does not change bookings, release holds, issue refunds, or override the API rules. The integration tests cover the advisory search and the formal release/refund behavior.
+
 ## Endpoint table
 
 | Method & Path | Role | Success | Failure cases |
@@ -81,7 +87,6 @@ Behavior notes:
 - `GET /bookings?status=<value>` filters on any non-empty trimmed string and returns `200` with `total=0` and `items=[]` for unknown status values rather than `422`.
 - `GET /operator/summary` returns `busiest_route_seats=0` and picks the lowest `route_id` (`"Bengaluru to Chennai"` on seeded routes) when no non-cancelled bookings exist, or `""` with `0` if the `routes` table is empty.
 - `GET /routes/{route_id}/timetable` deduplicates merged trips by `trip_id` when `operator_a` and `operator_b` name the same operator.
-- Policy-search advisories are searchable guidance only; they do not trigger booking actions or override API rules. Holds are released only by the operator endpoint above, and cancellation refunds use the fixed-clock formula below; the data model does not track actual departure delays.
 - Every HTTP request—including `OPTIONS` CORS preflights and unexpected JSON `500` errors—includes `X-Process-Time` and writes one request log record.
 
 ## Algorithms
