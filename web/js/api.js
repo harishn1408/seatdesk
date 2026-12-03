@@ -1,4 +1,5 @@
-const API_BASE = "http://127.0.0.1:8000";
+const configuredApiBase = document.querySelector('meta[name="seatdesk-api-base"]')?.content.trim();
+const API_BASE = (configuredApiBase || "http://127.0.0.1:8000").replace(/\/+$/, "");
 
 function buildTripsUrl(origin, destination, maxFare, page) {
   const params = [];

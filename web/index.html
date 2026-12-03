@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="seatdesk-api-base" content="http://127.0.0.1:8000">
   <title>SeatDesk — Intercity Corridor Desk</title>
   <link rel="stylesheet" href="css/style.css">
 </head>
@@ -124,6 +125,7 @@
           <article class="studio-card">
             <h3>Free-Text Trip Search</h3>
             <p class="studio-hint">Powered by offline query parsing (<code>POST /ai/search</code>).</p>
+            <p class="studio-hint">Mock search supports Bengaluru, Chennai, Hyderabad, Pune, Mumbai, and Goa. Routes with an unsupported city are rejected instead of broadened.</p>
             <form id="ai-form" class="inline-action-form">
               <input id="ai-query" type="text" placeholder="e.g. Pune to Goa under 800" aria-label="Free-text trip search query" required>
               <button type="submit" class="studio-btn">Ask AI</button>
@@ -140,6 +142,7 @@
           <article class="studio-card">
             <h3>Policy &amp; Refund Copilot</h3>
             <p class="studio-hint">Informational guidance only; it does not change bookings or override API rules. (<code>GET /advisories/search</code>).</p>
+            <p class="studio-hint">API rules control outcomes: only operators release stale holds; refunds follow scheduled-departure tiers, not delay advisories.</p>
             <form id="advisory-form" class="inline-action-form">
               <input id="advisory-query" type="text" placeholder="e.g. refund for cancelling a ticket" aria-label="Policy and refund search query" required>
               <button type="submit" class="studio-btn">Search Policy</button>

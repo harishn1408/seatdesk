@@ -5,6 +5,7 @@ from contextlib import contextmanager
 import json
 import logging
 import math
+import os
 import threading
 import time
 from datetime import datetime, timedelta
@@ -321,7 +322,17 @@ app.add_middleware(_InnerExceptionMiddleware)
 app.add_middleware(_RequestBodyLimitMiddleware)
 app.add_middleware(_PublicRateLimitMiddleware)
 
-CORS_ORIGINS = ["http://localhost:5500"]
+
+def _resolve_cors_origins(value: str | None) -> list[str]:
+    if value is None:
+        return ["http://localhost:5500"]
+    origins = [origin.strip().rstrip("/") for origin in value.split(",") if origin.strip()]
+    if not origins or "*" in origins:
+        raise RuntimeError("CORS_ORIGINS must contain explicit, comma-separated origins")
+    return origins
+
+
+CORS_ORIGINS = _resolve_cors_origins(os.getenv("CORS_ORIGINS"))
 app.add_middleware(
     CORSMiddleware,
     allow_origins=CORS_ORIGINS,

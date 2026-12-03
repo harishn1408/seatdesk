@@ -37,20 +37,35 @@ python -m http.server 5500
 
 Open `http://localhost:5500` in your browser (API docs are available at `http://127.0.0.1:8000/docs`). Running `python load_seed.py` drops and recreates all five tables before reloading the seed dataset, so treat it as a destructive reset back to the fixed demo state.
 
+## Verify
+
+With the virtual environment activated from the repository root, run:
+
+```bash
+python -m unittest discover -s tests -p test_seatdesk.py
+```
+
+The test suite uses a temporary SQLite database. It does not reset or write to the demo database; `python load_seed.py` is only needed when resetting the interactive walkthrough.
+
 ## Configuration
 
 `.env` keys (defined in `.env.example`):
 
 - `DATABASE_URL`: SQLAlchemy connection string. Defaults to `sqlite:///./seatdesk.db` when unset.
 - `JWT_SECRET`: HMAC-SHA256 signing secret (at least 32 UTF-8 bytes; shorter configured secrets are rejected).
-- `JWT_EXPIRE_MINUTES`: Token lifetime in minutes (default `60` in `.env.example`), evaluated against real UTC wall-clock time.
+- `JWT_EXPIRE_MINUTES`: Token lifetime in minutes (default `60` in `.env.example`; accepted range `1..10080`), evaluated against real UTC wall-clock time.
+- `CORS_ORIGINS`: Comma-separated explicit browser origins (default `http://localhost:5500`; wildcard origins are rejected).
 - `LLM_MODE`: Assistant backend mode. Defaults to `mock` (offline deterministic parser in `mock_llm.py` and bag-of-words embeddings via `mock_embed`).
 - `GEMINI_API_KEY`: Blank by default; only needed if switching to the optional `LLM_MODE=gemini` mode.
+
+For a deployed browser client, set `CORS_ORIGINS` to its exact origin(s) and update the `seatdesk-api-base` meta tag in `web/index.html` to the API's absolute URL or reverse-proxy path. The local demo defaults remain unchanged.
 
 ### Switching to optional hosted PostgreSQL or Gemini
 
 - **PostgreSQL**: Set `DATABASE_URL=postgresql+psycopg://<user>:<password>@<host>:5432/<db>` (with `psycopg[binary]` or `psycopg2-binary` installed) and replace `.env.example`'s `JWT_SECRET` with a private random secret of at least 32 UTF-8 bytes (non-SQLite startups reject the example dev secret and shorter values with `RuntimeError`). Because seeded rows insert explicit primary-key `id` values, PostgreSQL identity sequences must be synced after seeding; `load_seed.py` executes `SELECT setval(pg_get_serial_sequence('<table>', 'id'), COALESCE((SELECT MAX(id) FROM <table>), 1))` for all five tables automatically when `engine.dialect.name == "postgresql"`.
 - **Gemini**: Install `google-genai`, set `LLM_MODE=gemini`, and set `GEMINI_API_KEY` in `.env` (never commit `.env`).
+
+In the default mock mode, AI trip search recognizes Bengaluru, Chennai, Hyderabad, Pune, Mumbai, and Goa. A route request that names an unsupported city returns an understanding error instead of silently dropping that endpoint and showing broader results.
 
 ## Requirement interpretation
 
