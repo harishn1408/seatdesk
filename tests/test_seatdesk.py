@@ -46,7 +46,7 @@ import db as db_module
 from llm_client import LLMParseError, extract_trip_query
 from load_seed import load
 import main
-from models import Booking, LedgerEntry
+from models import Booking, LedgerEntry, Trip
 import security
 
 main.NOTIFICATION_LOG = Path(_TMP_DIR.name) / "notifications.log"
@@ -60,6 +60,15 @@ def tearDownModule() -> None:
     _TMP_DIR.cleanup()
 
 
+def _clear_rate_limits() -> None:
+    cur = main.app.middleware_stack
+    while cur is not None:
+        if isinstance(cur, main._PublicRateLimitMiddleware):
+            with cur._lock:
+                cur._requests.clear()
+        cur = getattr(cur, "app", None)
+
+
 class TestSeatDesk(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -68,6 +77,9 @@ class TestSeatDesk(unittest.TestCase):
         cls._token = r.json()["access_token"]
         r = client.post("/auth/login", json={"email": "conductor.one@seatdesk.test", "password": "SeatDesk@2026"})
         cls._conductor_token = r.json()["access_token"]
+
+    def setUp(self) -> None:
+        _clear_rate_limits()
 
     def test_health(self):
         response = client.get("/health")
@@ -270,12 +282,19 @@ class TestSeatDesk(unittest.TestCase):
                 self.assertEqual(response.status_code, 502)
                 self.assertEqual(response.json()["detail"], "Could not understand trip search query")
 
-        supported_destination = client.post(
-            "/ai/search",
-            json={"query": "cheap bus to Bengaluru within 600 rupees"},
-        )
-        self.assertEqual(supported_destination.status_code, 200)
-        self.assertEqual(supported_destination.json()["parsed"]["destination"], "Bengaluru")
+        for query, expected_bus_type, expected_dest in (
+            ("cheap bus to Bengaluru within 600 rupees", None, "Bengaluru"),
+            ("sleeper to Goa", "AC Sleeper", "Goa"),
+            ("AC sleeper to Bengaluru", "AC Sleeper", "Bengaluru"),
+            ("AC seater to Pune", "AC Seater", "Pune"),
+            ("ac to Pune", "AC Seater", "Pune"),
+            ("non-ac to Pune", "Non-AC Seater", "Pune"),
+        ):
+            with self.subTest(query=query):
+                ok_resp = client.post("/ai/search", json={"query": query})
+                self.assertEqual(ok_resp.status_code, 200, ok_resp.text)
+                self.assertEqual(ok_resp.json()["parsed"]["bus_type"], expected_bus_type)
+                self.assertEqual(ok_resp.json()["parsed"]["destination"], expected_dest)
 
     def test_jwt_expiry_configuration_bounds(self):
         self.assertEqual(security._parse_jwt_expire_minutes(None), 60)
@@ -596,6 +615,13 @@ class TestSeatDesk(unittest.TestCase):
         self.assertIn("registerRequest", api_js)
         self.assertIn("encodeURIComponent", combined_js)
         self.assertIn("seatdesk_token", app_js)
+        self.assertIn("function enableTabKeyboardNavigation", app_js)
+        self.assertIn('"ArrowRight"', app_js)
+        self.assertIn('"ArrowLeft"', app_js)
+        self.assertIn('"Home"', app_js)
+        self.assertIn('"End"', app_js)
+        self.assertIn('tabindex="0"', index_html)
+        self.assertIn('tabindex="-1"', index_html)
         self.assertEqual(len(re.findall(r'\btripListEl\.addEventListener\(\s*"click"', app_js)), 1)
         for dom_api in ("document.createElement", "appendChild", "textContent", "data-trip-id", "data-trip-page", "book-btn"):
             self.assertIn(dom_api, app_js)
@@ -616,6 +642,20 @@ class TestSeatDesk(unittest.TestCase):
         pager_handler = app_js.split("tripPaginationEl.addEventListener", 1)[1].split("function setAuthMode", 1)[0]
         self.assertIn('tripListEl.hasAttribute("aria-busy")', pager_handler)
 
+    def test_readme_browser_walkthrough_element_ids_exist(self):
+        readme = (ROOT_DIR / "README.md").read_text(encoding="utf-8")
+        walkthrough = readme.split("### Part D - Browser client verification", 1)
+        if len(walkthrough) == 1:
+            walkthrough = readme.split("### Part D — Browser client verification", 1)
+        self.assertEqual(len(walkthrough), 2)
+
+        index_html = (ROOT_DIR / "web" / "index.html").read_text(encoding="utf-8")
+        html_ids = set(re.findall(r'\bid="([^"]+)"', index_html))
+        documented_ids = set(re.findall(r"`#([A-Za-z][A-Za-z0-9_-]*)`", walkthrough[1]))
+
+        missing_ids = documented_ids - html_ids
+        self.assertFalse(missing_ids, f"README browser walkthrough references missing element IDs: {sorted(missing_ids)}")
+
     def test_frontend_runtime_reliability(self):
         node_bin = shutil.which("node")
         if node_bin is None:
@@ -633,6 +673,7 @@ const appCode = fs.readFileSync(path.join(webDir, "app.js"), "utf8");
 
 function Element() {}
 const elementsById = {};
+let focusedElement = null;
 
 function makeEl(tagName, id = "") {
   const el = Object.create(Element.prototype);
@@ -652,6 +693,12 @@ function makeEl(tagName, id = "") {
   el.parentNode = null;
   el.children = [];
   el.offsetWidth = 0;
+  el.focus = () => { focusedElement = el; };
+  el.click = () => {
+    if (el.parentNode) {
+      el.parentNode.dispatch("click", { target: el });
+    }
+  };
   let cls = "";
   Object.defineProperty(el, "className", {
     get() { return cls; },
@@ -709,7 +756,12 @@ function makeEl(tagName, id = "") {
     }
     return null;
   };
-  el.querySelectorAll = () => [];
+  el.querySelectorAll = sel => el.children.filter(child =>
+    ((sel === ".auth-tab" || sel === ".auth-tab[data-auth-mode]") &&
+      child.classList.contains("auth-tab") &&
+      (sel !== ".auth-tab[data-auth-mode]" || child.hasAttribute("data-auth-mode"))) ||
+    (sel === ".studio-tab" && child.classList.contains("studio-tab"))
+  );
   el.closest = sel => {
     let cur = el;
     while (cur) {
@@ -720,6 +772,9 @@ function makeEl(tagName, id = "") {
         return cur;
       }
       if (sel === ".auth-tab[data-auth-mode]" && cur.classList.contains("auth-tab") && cur.hasAttribute("data-auth-mode")) {
+        return cur;
+      }
+      if (sel === ".studio-tab" && cur.classList.contains("studio-tab")) {
         return cur;
       }
       cur = cur.parentNode;
@@ -746,6 +801,36 @@ elementsById["login-form"]._submitBtn = makeEl("button");
 elementsById["register-form"]._submitBtn = makeEl("button");
 const authTabsEl = makeEl("div");
 const studioTabsEl = makeEl("div");
+const authLoginTab = makeEl("button", "auth-tab-login");
+authLoginTab.className = "auth-tab is-active";
+authLoginTab.setAttribute("data-auth-mode", "login");
+authLoginTab.setAttribute("aria-selected", "true");
+authLoginTab.setAttribute("tabindex", "0");
+authTabsEl.appendChild(authLoginTab);
+const authRegisterTab = makeEl("button", "auth-tab-register");
+authRegisterTab.className = "auth-tab";
+authRegisterTab.setAttribute("data-auth-mode", "register");
+authRegisterTab.setAttribute("aria-selected", "false");
+authRegisterTab.setAttribute("tabindex", "-1");
+authTabsEl.appendChild(authRegisterTab);
+const studioAiTab = makeEl("button", "studio-tab-ai");
+studioAiTab.className = "studio-tab is-active";
+studioAiTab.setAttribute("data-tab", "ai");
+studioAiTab.setAttribute("aria-selected", "true");
+studioAiTab.setAttribute("tabindex", "0");
+studioTabsEl.appendChild(studioAiTab);
+const studioTimetableTab = makeEl("button", "studio-tab-timetable");
+studioTimetableTab.className = "studio-tab";
+studioTimetableTab.setAttribute("data-tab", "timetable");
+studioTimetableTab.setAttribute("aria-selected", "false");
+studioTimetableTab.setAttribute("tabindex", "-1");
+studioTabsEl.appendChild(studioTimetableTab);
+const studioRoleTab = makeEl("button", "studio-tab-role");
+studioRoleTab.className = "studio-tab";
+studioRoleTab.setAttribute("data-tab", "role");
+studioRoleTab.setAttribute("aria-selected", "false");
+studioRoleTab.setAttribute("tabindex", "-1");
+studioTabsEl.appendChild(studioRoleTab);
 
 const pending = [];
 function deferFetch(url, options) {
@@ -810,6 +895,45 @@ vm.createContext(ctx);
 vm.runInContext(apiCode + "\n" + appCode, ctx);
 
 (async () => {
+  let prevented = false;
+  authTabsEl.dispatch("keydown", {
+    target: authLoginTab,
+    key: "ArrowRight",
+    preventDefault() { prevented = true; },
+  });
+  assert.strictEqual(prevented, true);
+  assert.strictEqual(focusedElement, authRegisterTab);
+  assert.strictEqual(authRegisterTab.getAttribute("aria-selected"), "true");
+  assert.strictEqual(authRegisterTab.getAttribute("tabindex"), "0");
+  assert.strictEqual(authLoginTab.getAttribute("tabindex"), "-1");
+  authTabsEl.dispatch("keydown", {
+    target: authRegisterTab,
+    key: "ArrowLeft",
+    preventDefault() {},
+  });
+  assert.strictEqual(focusedElement, authLoginTab);
+  assert.strictEqual(authLoginTab.getAttribute("aria-selected"), "true");
+  assert.strictEqual(authLoginTab.getAttribute("tabindex"), "0");
+
+  studioTabsEl.dispatch("keydown", {
+    target: studioAiTab,
+    key: "End",
+    preventDefault() {},
+  });
+  assert.strictEqual(focusedElement, studioRoleTab);
+  assert.strictEqual(studioRoleTab.getAttribute("aria-selected"), "true");
+  assert.strictEqual(studioRoleTab.getAttribute("tabindex"), "0");
+  assert.strictEqual(elementsById["pane-role"].classList.contains("is-hidden"), false);
+  studioTabsEl.dispatch("keydown", {
+    target: studioRoleTab,
+    key: "Home",
+    preventDefault() {},
+  });
+  assert.strictEqual(focusedElement, studioAiTab);
+  assert.strictEqual(studioAiTab.getAttribute("aria-selected"), "true");
+  assert.strictEqual(studioAiTab.getAttribute("tabindex"), "0");
+  assert.strictEqual(elementsById["pane-ai"].classList.contains("is-hidden"), false);
+
   domReadyFn();
   const startupMe = pending.shift();
   const initialTrips = pending.shift();
@@ -1296,6 +1420,20 @@ vm.runInContext(apiCode + "\n" + appCode, ctx);
   await flush();
   assert.strictEqual(elementsById["desk-content"].hasAttribute("aria-busy"), false);
   assert(textTree(elementsById["desk-content"]).includes("#901"));
+
+  // Registering while a Role Desk load is in flight clears aria-busy for future desk paging
+  elementsById["desk-content"].dispatch("click", { target: findButton(elementsById["desk-content"], b => b.getAttribute("data-desk-page") === "2") });
+  assert.strictEqual(elementsById["desk-content"].hasAttribute("aria-busy"), true);
+  elementsById["register-name"].value = "Kiran Sen";
+  elementsById["register-email"].value = "kiran@mail.test";
+  elementsById["register-password"].value = "SeatDesk@2026";
+  elementsById["register-form"].dispatch("submit");
+  pending.pop().resolve(201, { access_token: "token-kiran", token_type: "bearer" });
+  await flush();
+  pending.shift().resolve(200, paxUser);
+  await flush();
+  assert.strictEqual(store.seatdesk_token, "token-kiran");
+  assert.strictEqual(elementsById["desk-content"].hasAttribute("aria-busy"), false);
 })().catch(err => {
   console.error(err);
   process.exit(1);
@@ -1319,6 +1457,7 @@ class TestSeatDeskCheckpoints(unittest.TestCase):
         super().tearDownClass()
 
     def setUp(self) -> None:
+        _clear_rate_limits()
         load()
 
     def _login_headers(self, email: str) -> dict[str, str]:
@@ -1378,6 +1517,39 @@ class TestSeatDeskCheckpoints(unittest.TestCase):
         self.assertEqual(summary2.json()["bookings_by_status"]["cancelled"], 30)
         self.assertEqual(summary2.json()["busiest_route_seats"], 34)
 
+    def test_stale_hold_release_uses_strict_fifteen_minute_cutoff(self):
+        ops_headers = self._login_headers("ops.manager@seatdesk.test")
+        with db_module.SessionLocal() as db:
+            boundary_hold = Booking(
+                trip_id=2,
+                passenger_id=5,
+                seats=1,
+                amount_inr=100,
+                status="held",
+                created_at="2026-12-01 08:45:00",
+            )
+            stale_hold = Booking(
+                trip_id=2,
+                passenger_id=5,
+                seats=1,
+                amount_inr=100,
+                status="held",
+                created_at="2026-12-01 08:44:59",
+            )
+            db.add_all([boundary_hold, stale_hold])
+            db.commit()
+            boundary_id = boundary_hold.id
+            stale_id = stale_hold.id
+
+        response = client.post("/operator/release-stale-holds", headers=ops_headers)
+        self.assertEqual(response.status_code, 200, response.text)
+        released_ids = response.json()["booking_ids"]
+        self.assertIn(stale_id, released_ids)
+        self.assertNotIn(boundary_id, released_ids)
+        with db_module.SessionLocal() as db:
+            self.assertEqual(db.get(Booking, stale_id).status, "cancelled")
+            self.assertEqual(db.get(Booking, boundary_id).status, "held")
+
     def test_cancellation_tiered_refunds(self):
         cases = [
             ("dev@mail.test", 3, 200, 740),
@@ -1391,6 +1563,49 @@ class TestSeatDeskCheckpoints(unittest.TestCase):
             self.assertEqual(resp.json()["refund_inr"], expected_refund)
         repeat = client.post("/bookings/1/cancel", headers=self._login_headers("rohan@mail.test"))
         self.assertEqual(repeat.status_code, 400)
+
+    def test_cancellation_refund_tier_boundaries(self):
+        cases = [
+            ("2026-12-02 09:00:00", 90),
+            ("2026-12-02 08:59:59", 50),
+            ("2026-12-01 21:00:00", 50),
+            ("2026-12-01 20:59:59", 0),
+        ]
+        booking_cases = []
+        with db_module.SessionLocal() as db:
+            for departure_at, expected_percent in cases:
+                trip = Trip(
+                    route_id=1,
+                    operator="Highway Kings",
+                    departure_at=departure_at,
+                    bus_type="AC Seater",
+                    fare_inr=100,
+                    total_seats=40,
+                )
+                db.add(trip)
+                db.flush()
+                booking = Booking(
+                    trip_id=trip.id,
+                    passenger_id=5,
+                    seats=1,
+                    amount_inr=100,
+                    status="confirmed",
+                    created_at="2026-12-01 09:00:00",
+                )
+                db.add(booking)
+                db.flush()
+                booking_cases.append((booking.id, expected_percent))
+            db.commit()
+
+        headers = self._login_headers("aarav@mail.test")
+        for booking_id, expected_percent in booking_cases:
+            with self.subTest(expected_percent=expected_percent, booking_id=booking_id):
+                response = client.post(
+                    f"/bookings/{booking_id}/cancel",
+                    headers=headers,
+                )
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual(response.json()["refund_inr"], expected_percent)
 
     def test_gemini_mode_error_maps_to_502(self):
         seen_models: list[object] = []

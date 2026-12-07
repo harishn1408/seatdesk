@@ -57,6 +57,45 @@ let deskBookingsPage = 1;
 let roleDeskSeq = 0;
 let sessionSeq = 0;
 
+function enableTabKeyboardNavigation(tabList, selector) {
+  tabList.addEventListener("keydown", event => {
+    if (!(event.target instanceof Element)) {
+      return;
+    }
+    const currentTab = event.target.closest(selector);
+    if (!currentTab) {
+      return;
+    }
+    const tabs = Array.from(tabList.querySelectorAll(selector));
+    const currentIndex = tabs.indexOf(currentTab);
+    if (currentIndex < 0) {
+      return;
+    }
+
+    let nextIndex;
+    switch (event.key) {
+      case "ArrowRight":
+        nextIndex = (currentIndex + 1) % tabs.length;
+        break;
+      case "ArrowLeft":
+        nextIndex = (currentIndex - 1 + tabs.length) % tabs.length;
+        break;
+      case "Home":
+        nextIndex = 0;
+        break;
+      case "End":
+        nextIndex = tabs.length - 1;
+        break;
+      default:
+        return;
+    }
+
+    event.preventDefault();
+    tabs[nextIndex].focus();
+    tabs[nextIndex].click();
+  });
+}
+
 function updateSessionIndicator(text) {
   if (sessionStatusEl) {
     sessionStatusEl.textContent = text;
@@ -277,6 +316,7 @@ function setAuthMode(mode) {
       const isCurrent = btn.getAttribute("data-auth-mode") === mode;
       btn.classList.toggle("is-active", isCurrent);
       btn.setAttribute("aria-selected", isCurrent ? "true" : "false");
+      btn.setAttribute("tabindex", isCurrent ? "0" : "-1");
     }
   }
   loginForm.classList.toggle("is-hidden", isRegister);
@@ -294,6 +334,7 @@ function setAuthMode(mode) {
 }
 
 if (authTabsEl) {
+  enableTabKeyboardNavigation(authTabsEl, ".auth-tab[data-auth-mode]");
   authTabsEl.addEventListener("click", event => {
     if (!(event.target instanceof Element)) {
       return;
@@ -372,6 +413,7 @@ if (registerForm) {
           roleDeskSeq += 1;
           localStorage.setItem(TOKEN_KEY, result.data.access_token);
           deskBookingsPage = 1;
+          deskContentEl.removeAttribute("aria-busy");
           deskContentEl.replaceChildren();
           setStudioMessage("");
           updateSessionIndicator(`Signed in: ${email} (passenger)`);
@@ -455,6 +497,7 @@ studioTabsEl.addEventListener("click", event => {
     const isCurrent = btn === event.target;
     btn.classList.toggle("is-active", isCurrent);
     btn.setAttribute("aria-selected", isCurrent ? "true" : "false");
+    btn.setAttribute("tabindex", isCurrent ? "0" : "-1");
   }
   const panes = {
     ai: document.getElementById("pane-ai"),
@@ -465,6 +508,7 @@ studioTabsEl.addEventListener("click", event => {
     paneEl.classList.toggle("is-hidden", key !== tabName);
   }
 });
+enableTabKeyboardNavigation(studioTabsEl, ".studio-tab");
 
 function renderAiSearch(data) {
   aiParsedEl.replaceChildren();

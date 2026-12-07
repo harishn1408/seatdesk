@@ -47,8 +47,8 @@
         <div class="auth-card-header">
           <h2 id="auth-heading">Sign in to SeatDesk</h2>
           <div class="auth-tabs" role="tablist" aria-label="Authentication mode">
-            <button id="auth-tab-login" type="button" role="tab" aria-selected="true" aria-controls="login-form" class="auth-tab is-active" data-auth-mode="login">Sign In</button>
-            <button id="auth-tab-register" type="button" role="tab" aria-selected="false" aria-controls="register-form" class="auth-tab" data-auth-mode="register">Create Account</button>
+            <button id="auth-tab-login" type="button" role="tab" aria-selected="true" aria-controls="login-form" tabindex="0" class="auth-tab is-active" data-auth-mode="login">Sign In</button>
+            <button id="auth-tab-register" type="button" role="tab" aria-selected="false" aria-controls="register-form" tabindex="-1" class="auth-tab" data-auth-mode="register">Create Account</button>
           </div>
         </div>
         <p id="auth-subtitle" class="login-subtitle">Demo: diya@mail.test · ops.manager@seatdesk.test · conductor.one@seatdesk.test (SeatDesk@2026)</p>
@@ -112,10 +112,10 @@
           <p class="studio-eyebrow">Full API Workspace</p>
           <h2>AI Concierge, Timetable &amp; Role Desk</h2>
         </div>
-        <div class="studio-tabs" role="tablist">
-          <button id="tab-ai" type="button" role="tab" aria-selected="true" aria-controls="pane-ai" class="studio-tab is-active" data-tab="ai">AI &amp; Policy Copilot</button>
-          <button id="tab-timetable" type="button" role="tab" aria-selected="false" aria-controls="pane-timetable" class="studio-tab" data-tab="timetable">Corridor Timetable</button>
-          <button id="tab-role" type="button" role="tab" aria-selected="false" aria-controls="pane-role" class="studio-tab" data-tab="role">Role Desk</button>
+        <div class="studio-tabs" role="tablist" aria-label="SeatDesk Studio workspace">
+          <button id="tab-ai" type="button" role="tab" aria-selected="true" aria-controls="pane-ai" tabindex="0" class="studio-tab is-active" data-tab="ai">AI &amp; Policy Copilot</button>
+          <button id="tab-timetable" type="button" role="tab" aria-selected="false" aria-controls="pane-timetable" tabindex="-1" class="studio-tab" data-tab="timetable">Corridor Timetable</button>
+          <button id="tab-role" type="button" role="tab" aria-selected="false" aria-controls="pane-role" tabindex="-1" class="studio-tab" data-tab="role">Role Desk</button>
         </div>
       </div>
       <p id="studio-message" class="studio-message" role="status"></p>

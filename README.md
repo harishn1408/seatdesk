@@ -1,10 +1,17 @@
 # SeatDesk
 
-SeatDesk is a secured seat-inventory, booking, ledger, and assistant desk for intercity bus travel built with FastAPI, SQLAlchemy 2.x, SQLite, and vanilla HTML/CSS/JavaScript.
+**09:00 AM on an intercity bus corridor.** Across ten routes connecting Bengaluru, Chennai, Hyderabad, Pune, Mumbai, and Goa, two coach operators share the same booking pressure. Travellers buy seats in groups, unpaid holds quietly freeze scarce berths, last-minute cancellations trigger tiered refund disputes, and passengers, conductors, and operations leads all need strictly scoped views of the truth. Meanwhile, customers want to type *"Pune to Goa under 800"* instead of decoding filters.
+
+SeatDesk is the pilot desk built to solve those headaches cleanly from storage to glass:
+
+- **Act I — One Source of Truth (`db.py`, `models.py`, `load_seed.py`, `sql/reports.sql`)**: A relational schema (`users`, `routes`, `trips`, `bookings`, `ledger`) seeded deterministically at the frozen desk clock `2026-12-01 09:00:00`, paired with SQL reports (`R1`–`R5`) that keep zero-booking routes and stale holds visible.
+- **Act II — A Locked Ticket Drawer (`main.py`, `security.py`, `schemas.py`)**: FastAPI endpoints enforce server-side bcrypt + JWT role checks (`passenger`, `conductor`, `operator`), serialize conflicting booking writes (`_booking_tx` via `BEGIN IMMEDIATE` on SQLite and `FOR UPDATE` on PostgreSQL), keep multi-query reads inside consistent snapshots (`_read_snapshot_tx`), and bind payments/refunds atomically to ledger rows.
+- **Act III — Schedules & Plain-English Search (`algo.py`, `llm_client.py`, `advisories.py`)**: Standard-library algorithms interleave two-operator timetables in `O(n + m)` time while an offline-first assistant parses natural-language queries and ranks policy advisories via cosine similarity—no external API keys required.
+- **Act IV — The Thin Browser Desk (`web/`)**: Plain HTML, responsive CSS Grid/Flexbox, and XSS-safe DOM JavaScript give travellers, conductors, and operators a live workspace on `http://localhost:5500`.
 
 ## Run
 
-Run these commands from a clean clone of the repository (choose the block matching your shell).
+Every corridor run begins by bringing the five relational tables to a known starting state and opening both the locked API counter and the browser desk (choose the block matching your shell):
 
 ### Linux / macOS (Bash)
 
@@ -39,7 +46,7 @@ Open `http://localhost:5500` in your browser (API docs are available at `http://
 
 ## Verify
 
-With the virtual environment activated from the repository root, run:
+Before opening the counter to live traffic, the automated suite exercises every constraint, transaction, algorithm, and browser state machine against an isolated temporary SQLite database:
 
 ```bash
 python -m unittest discover -s tests -p test_seatdesk.py
@@ -48,6 +55,8 @@ python -m unittest discover -s tests -p test_seatdesk.py
 The test suite uses a temporary SQLite database. It does not reset or write to the demo database; `python load_seed.py` is only needed when resetting the interactive walkthrough.
 
 ## Configuration
+
+SeatDesk defaults to zero-cost local execution (SQLite + offline `mock` assistant) so anyone cloning the repository can run it immediately, while environment variables let a deployment step up cleanly to PostgreSQL or Gemini without code edits.
 
 `.env` keys (defined in `.env.example`):
 
@@ -59,6 +68,8 @@ The test suite uses a temporary SQLite database. It does not reset or write to t
 - `GEMINI_API_KEY`: Blank by default; only needed if switching to the optional `LLM_MODE=gemini` mode.
 
 For a deployed browser client, set `CORS_ORIGINS` to its exact origin(s) and update the `seatdesk-api-base` meta tag in `web/index.html` to the API's absolute URL or reverse-proxy path. The local demo defaults remain unchanged.
+
+For any shared or deployed instance, set `SEATDESK_ENV=production` and configure a private random `JWT_SECRET` of at least 32 UTF-8 bytes. Local SQLite development permits a known fallback signing secret when none is configured; do not use that fallback outside the local demo.
 
 ### Switching to optional hosted PostgreSQL or Gemini
 
@@ -74,6 +85,8 @@ The supplied `advisories.py` is used unchanged as required. Its sample text ment
 For deterministic API behavior, the formal Part B requirements take precedence: holds are released only through `POST /operator/release-stale-holds`, and cancellations use the fixed-clock schedule (90% at least 24 hours before departure, 50% from 12 to under 24 hours, otherwise 0%). The data model does not record departure delays, so the API cannot calculate a delay-based refund. `GET /advisories/search` only returns ranked guidance; it does not change bookings, release holds, issue refunds, or override the API rules. The integration tests cover the advisory search and the formal release/refund behavior.
 
 ## Endpoint table
+
+Every interaction across the desk flows through a strict HTTP contract where roles, fares, refund tiers, and request sizes are decided exclusively on the server:
 
 | Method & Path | Role | Success | Failure cases |
 | --- | --- | --- | --- |
@@ -106,6 +119,8 @@ Behavior notes:
 
 ## Algorithms
 
+Behind the combined timetable and fare analysis sits a zero-dependency standard-library toolkit built to trade nested quadratic scans for linear passes and hash lookups:
+
 | Function | Time complexity | Notes / measured counts |
 | --- | --- | --- |
 | `merge_sorted(a, b, key)` | `O(n + m)` | Single two-pointer pass; equal keys pick from `a` first |
@@ -117,6 +132,8 @@ Behavior notes:
 A dictionary lookup does not grow with the list's length because Python dictionaries map keys through a hash table to direct bucket slots in `O(1)` average time regardless of how many elements have already been stored.
 
 ## Verification log
+
+What follows is the end-to-end record of SeatDesk on a freshly loaded database—from seeding the five notebooks (`load_seed.py`) and auditing SQL inventory (`R1`–`R5`), through an ordered shift at the REST API (`W01`–`W28`, `C1`–`C4`), to clicking through the live browser desk (`F1`–`F10`) as passengers, operators, and conductors.
 
 ### Part A — Seed loader and SQL reports (`R1`–`R5`)
 
@@ -301,6 +318,6 @@ Executed against a freshly seeded database on `http://localhost:5500` talking to
 Passenger registration walkthrough (executed immediately after F10 while signed in as `diya@mail.test`):
 
 - **Auth toggle**: Clicking `Create Account` (`#auth-tab-register`) hides `#login-form`, reveals `#register-form` (no role selection), updates heading to `Create Passenger Account`, and keeps `Signed in: diya@mail.test`. Clicking `Sign In` (`#auth-tab-login`) restores `#login-form` (`Sign in to SeatDesk`).
-- **Validation error**: Submitting `Mira Nair` / `mira.short@mail.test` / `short` -> `POST http://127.0.0.1:8000/auth/register` (`422`); `#message` reads `Value error, Password must be at least 8 characters`; active `diya@mail.test` session stays intact.
+- **Validation error**: Submitting `Mira Nair` / `mira.short@mail.test` / `short` -> `POST http://127.0.0.1:8000/auth/register` (`422`); `#message` reads `String should have at least 8 characters`; active `diya@mail.test` session stays intact.
 - **Duplicate email error**: Submitting `Diya Duplicate` / `diya@mail.test` / `SeatDesk@2026` -> `POST http://127.0.0.1:8000/auth/register` (`400`); `#message` reads `Email already registered`; active `diya@mail.test` session stays intact.
 - **Valid passenger registration & authenticated use**: Submitting `Mira Nair` / `mira.nair@mail.test` / `SeatDesk@2026` -> `POST http://127.0.0.1:8000/auth/register` (`201`), stores JWT under `seatdesk_token`, sets `#session-status` to `Signed in: mira.nair@mail.test (passenger)`, sets `#message` to `Registered and signed in as mira.nair@mail.test`, and resets `#register-form`; loading `Role Desk` (`GET http://127.0.0.1:8000/auth/me` -> `200`) renders `Mira Nair (passenger) · mira.nair@mail.test`, and clicking `.book-btn` on trip 42 (`POST http://127.0.0.1:8000/bookings` -> `201`) shows `Seat held: booking #112, INR 620` (`40` -> `39 seats left`).
