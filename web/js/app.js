@@ -442,14 +442,14 @@ logoutBtn.addEventListener("click", () => {
   setMessage("Signed out");
 });
 
-tripListEl.addEventListener("click", event => {
-  if (!(event.target instanceof Element) || !event.target.classList.contains("book-btn")) {
+function handleBookClick(event, buttonClass, reportMessage, onSuccess, fallbackError) {
+  if (!(event.target instanceof Element) || !event.target.classList.contains(buttonClass)) {
     return;
   }
 
   const token = localStorage.getItem(TOKEN_KEY);
   if (!token) {
-    setMessage("Please log in first");
+    reportMessage("Please log in first");
     return;
   }
 
@@ -461,18 +461,18 @@ tripListEl.addEventListener("click", event => {
   const actionSessionSeq = sessionSeq;
   btn.disabled = true;
   createBookingRequest(tripId, token)
-    .then(result => {
+    .then(res => {
       if (actionSessionSeq !== sessionSeq) {
         return;
       }
-      if (result.status === 201) {
-        setMessage(`Seat held: booking #${result.data.id}, INR ${result.data.amount_inr}`);
-        loadTrips(false);
+      if (res.status === 201) {
+        reportMessage(`Seat held: booking #${res.data.id}, INR ${res.data.amount_inr}`);
+        onSuccess();
       } else {
-        clearIfUnauthorized(result.status);
-        const detail = extractDetail(result.data, result.status === 401 ? "Session expired" : "");
+        clearIfUnauthorized(res.status);
+        const detail = extractDetail(res.data, res.status === 401 ? "Session expired" : fallbackError);
         if (detail) {
-          setMessage(detail);
+          reportMessage(detail);
         }
       }
     })
@@ -480,11 +480,15 @@ tripListEl.addEventListener("click", event => {
       if (actionSessionSeq !== sessionSeq) {
         return;
       }
-      setMessage("Could not reach SeatDesk");
+      reportMessage("Could not reach SeatDesk");
     })
     .finally(() => {
       btn.disabled = false;
     });
+}
+
+tripListEl.addEventListener("click", event => {
+  handleBookClick(event, "book-btn", setMessage, () => loadTrips(false), "");
 });
 
 /* Studio Workspace */
@@ -613,46 +617,18 @@ aiChipsEl.addEventListener("click", event => {
 });
 
 aiResultsEl.addEventListener("click", event => {
-  if (!(event.target instanceof Element) || !event.target.classList.contains("ai-book-btn")) {
-    return;
-  }
-  const token = localStorage.getItem(TOKEN_KEY);
-  if (!token) {
-    setStudioMessage("Please log in first");
-    return;
-  }
-  const btn = event.target;
-  if (btn.disabled) {
-    return;
-  }
-  const tripId = Number(btn.getAttribute("data-trip-id"));
-  const actionSessionSeq = sessionSeq;
-  btn.disabled = true;
-  createBookingRequest(tripId, token)
-    .then(res => {
-      if (actionSessionSeq !== sessionSeq) {
-        return;
+  handleBookClick(
+    event,
+    "ai-book-btn",
+    setStudioMessage,
+    () => {
+      if (lastAiQuery) {
+        runAiSearch(lastAiQuery, false);
       }
-      if (res.status === 201) {
-        setStudioMessage(`Seat held: booking #${res.data.id}, INR ${res.data.amount_inr}`);
-        if (lastAiQuery) {
-          runAiSearch(lastAiQuery, false);
-        }
-        loadTrips(false);
-      } else {
-        clearIfUnauthorized(res.status);
-        showStudioDetail(res.data, "Could not create booking");
-      }
-    })
-    .catch(() => {
-      if (actionSessionSeq !== sessionSeq) {
-        return;
-      }
-      reportStudioOffline();
-    })
-    .finally(() => {
-      btn.disabled = false;
-    });
+      loadTrips(false);
+    },
+    "Could not create booking"
+  );
 });
 
 function runAdvisorySearch(queryText) {

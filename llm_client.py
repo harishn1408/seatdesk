@@ -65,7 +65,7 @@ def extract_trip_query(text: str) -> TripQuery:
         return _validate_trip_query_json(raw, "mock")
 
     if mode == "gemini":
-        api_key = os.getenv("GEMINI_API_KEY") or ""
+        api_key = (os.getenv("GEMINI_API_KEY") or "").strip()
         if not api_key:
             raise LLMParseError("GEMINI_API_KEY is not configured")
         try:
@@ -75,7 +75,7 @@ def extract_trip_query(text: str) -> TripQuery:
             raise LLMParseError("google-genai package is not installed") from exc
 
         try:
-            client = genai.Client(api_key=api_key)
+            client = genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=15_000))
             response = client.models.generate_content(
                 model="gemini-3.5-flash-lite",
                 contents=text,
