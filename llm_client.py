@@ -12,12 +12,12 @@ from schemas import TripQuery
 load_dotenv()
 logger = logging.getLogger("seatdesk")
 _TRIP_REQUEST_WORDS = {
-    "a", "an", "the", "bus", "buses", "coach", "trip", "trips", "travel", "travelling",
-    "ride", "journey", "ticket", "tickets", "seat", "seats", "route", "routes", "cheap",
-    "cheaper", "cheapest", "budget", "looking", "search", "find", "need", "want", "go",
-    "going", "head", "take", "book", "get", "show", "please", "i", "me", "my", "we",
-    "can", "available", "anything", "some", "one", "leaving", "departing", "arriving",
-    "visit", "see", "reach",
+    "a", "ac", "an", "the", "bus", "buses", "coach", "seater", "sleeper", "trip", "trips",
+    "travel", "travelling", "ride", "journey", "ticket", "tickets", "seat", "seats",
+    "route", "routes", "cheap", "cheaper", "cheapest", "budget", "looking", "search",
+    "find", "need", "want", "go", "going", "head", "take", "book", "get", "show", "please",
+    "i", "me", "my", "we", "can", "available", "anything", "some", "one", "leaving",
+    "departing", "arriving", "visit", "see", "reach",
 }
 
 

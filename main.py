@@ -474,13 +474,14 @@ def _search_future_trips(
     if max_fare is not None and max_fare <= fare_ceiling:
         stmt = stmt.where(Trip.fare_inr <= max_fare)
 
-    total = int(db.scalar(select(func.count()).select_from(stmt.subquery())) or 0)
-    offset = (page - 1) * limit
-    if total == 0 or offset >= total or offset > DB_INT_MAX:
-        return total, []
-    trips = db.scalars(stmt.order_by(Trip.id.asc()).offset(offset).limit(limit)).all()
-    booked_map = _booked_seats_by_trip(db, [trip.id for trip in trips])
-    items = [_trip_to_out(trip, booked_map.get(trip.id, 0)) for trip in trips]
+    with _read_snapshot_tx(db):
+        total = int(db.scalar(select(func.count()).select_from(stmt.subquery())) or 0)
+        offset = (page - 1) * limit
+        if total == 0 or offset >= total or offset > DB_INT_MAX:
+            return total, []
+        trips = db.scalars(stmt.order_by(Trip.id.asc()).offset(offset).limit(limit)).all()
+        booked_map = _booked_seats_by_trip(db, [trip.id for trip in trips])
+        items = [_trip_to_out(trip, booked_map.get(trip.id, 0)) for trip in trips]
     return total, items
 
 
@@ -553,9 +554,10 @@ def list_trips(
 
 @app.get("/trips/{trip_id}", response_model=TripOut)
 def get_trip(trip_id: int, db: Session = Depends(get_db)) -> TripOut:
-    trip = _get_by_id_or_404(db, Trip, trip_id, "Trip not found", options=(joinedload(Trip.route),))
-    booked = _booked_seats_by_trip(db, [trip.id]).get(trip.id, 0)
-    return _trip_to_out(trip, booked)
+    with _read_snapshot_tx(db):
+        trip = _get_by_id_or_404(db, Trip, trip_id, "Trip not found", options=(joinedload(Trip.route),))
+        booked = _booked_seats_by_trip(db, [trip.id]).get(trip.id, 0)
+        return _trip_to_out(trip, booked)
 
 
 @app.post("/bookings", response_model=BookingOut, status_code=http_status.HTTP_201_CREATED)
@@ -617,11 +619,13 @@ def list_bookings(
     if status_clean:
         stmt = stmt.where(Booking.status == status_clean)
 
-    total = int(db.scalar(select(func.count()).select_from(stmt.subquery())) or 0)
-    offset = (page - 1) * limit
-    if total == 0 or offset >= total or offset > DB_INT_MAX:
-        return BookingPage(items=[], total=total, page=page, limit=limit)
-    items = db.scalars(stmt.order_by(Booking.id.asc()).offset(offset).limit(limit)).all()
+    with _read_snapshot_tx(db):
+        total = int(db.scalar(select(func.count()).select_from(stmt.subquery())) or 0)
+        offset = (page - 1) * limit
+        if total == 0 or offset >= total or offset > DB_INT_MAX:
+            return BookingPage(items=[], total=total, page=page, limit=limit)
+        rows = db.scalars(stmt.order_by(Booking.id.asc()).offset(offset).limit(limit)).all()
+        items = [BookingOut.model_validate(row) for row in rows]
     return BookingPage(items=items, total=total, page=page, limit=limit)
 
 
