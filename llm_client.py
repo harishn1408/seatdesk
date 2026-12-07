@@ -1,43 +1,19 @@
 """LLM query extraction client (offline mock default, optional Gemini mode)."""
 import logging
 import os
-import re
 
 from dotenv import load_dotenv
 from pydantic import ValidationError
 
-from mock_llm import KNOWN_CITIES, mock_parse_trip_request
+from mock_llm import mock_parse_trip_request
 from schemas import TripQuery
 
 load_dotenv()
 logger = logging.getLogger("seatdesk")
-_TRIP_REQUEST_WORDS = {
-    "a", "ac", "an", "the", "bus", "buses", "coach", "seater", "sleeper", "trip", "trips",
-    "travel", "travelling", "ride", "journey", "ticket", "tickets", "seat", "seats",
-    "route", "routes", "cheap", "cheaper", "cheapest", "budget", "looking", "search",
-    "find", "need", "want", "go", "going", "head", "take", "book", "get", "show", "please",
-    "i", "me", "my", "we", "can", "available", "anything", "some", "one", "leaving",
-    "departing", "arriving", "visit", "see", "reach",
-}
 
 
 class LLMParseError(Exception):
     """Raised when the model returns an empty or schema-invalid response."""
-
-
-def _has_unrecognized_route_endpoint(text: str) -> bool:
-    known_cities = {city.lower() for city in KNOWN_CITIES}
-    for match in re.finditer(r"\b([a-z]+)\s+to\s+([a-z]+)\b", text.lower()):
-        origin, destination = match.groups()
-        if origin in known_cities and destination not in known_cities:
-            return True
-        if (
-            destination in known_cities
-            and origin not in known_cities
-            and origin not in _TRIP_REQUEST_WORDS
-        ):
-            return True
-    return False
 
 
 def _validate_trip_query_json(raw: str, source: str) -> TripQuery:
@@ -56,8 +32,6 @@ def extract_trip_query(text: str) -> TripQuery:
     """Parse free-text trip search input into a validated TripQuery."""
     mode = (os.getenv("LLM_MODE") or "mock").strip().lower()
     if mode == "mock":
-        if _has_unrecognized_route_endpoint(text):
-            raise LLMParseError("Could not understand trip search query")
         try:
             raw = mock_parse_trip_request(text)
         except ValueError as exc:

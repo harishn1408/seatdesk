@@ -125,7 +125,7 @@
           <article class="studio-card">
             <h3>Free-Text Trip Search</h3>
             <p class="studio-hint">Powered by offline query parsing (<code>POST /ai/search</code>).</p>
-            <p class="studio-hint">Mock search supports Bengaluru, Chennai, Hyderabad, Pune, Mumbai, and Goa. Routes with an unsupported city are rejected instead of broadened.</p>
+            <p class="studio-hint">Mock search recognizes Bengaluru, Chennai, Hyderabad, Pune, Mumbai, and Goa; queries with no supported city or matched filter return 502.</p>
             <form id="ai-form" class="inline-action-form">
               <input id="ai-query" type="text" placeholder="e.g. Pune to Goa under 800" aria-label="Free-text trip search query" required>
               <button type="submit" class="studio-btn">Ask AI</button>
