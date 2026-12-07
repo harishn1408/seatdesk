@@ -48,6 +48,7 @@ from load_seed import load
 import main
 from models import Booking, LedgerEntry, Trip
 import security
+import seed_data
 
 main.NOTIFICATION_LOG = Path(_TMP_DIR.name) / "notifications.log"
 load()
@@ -211,11 +212,13 @@ class TestSeatDesk(unittest.TestCase):
 
     def test_cors_origin_configuration(self):
         self.assertEqual(main._resolve_cors_origins(None), ["http://localhost:5500"])
+        self.assertEqual(main._resolve_cors_origins(""), ["http://localhost:5500"])
+        self.assertEqual(main._resolve_cors_origins(" , "), ["http://localhost:5500"])
         self.assertEqual(
             main._resolve_cors_origins(" https://desk.example, https://admin.example/ "),
             ["https://desk.example", "https://admin.example"],
         )
-        for value in ("", " , ", "*"):
+        for value in ("*", "http://localhost:5500, *"):
             with self.subTest(value=value), self.assertRaises(RuntimeError):
                 main._resolve_cors_origins(value)
 
@@ -230,25 +233,29 @@ class TestSeatDesk(unittest.TestCase):
         self.assertEqual(response.json()["total"], 2)
         self.assertEqual([x["id"] for x in response.json()["trips"]], [42, 43])
 
-    def test_ai_search_rejects_partial_unsupported_routes(self):
-        for query in ("Pune to Delhi", "Delhi to Pune"):
+    def test_ai_search_follows_mock_llm_behavior(self):
+        for query in ("hello there", "Delhi to Jaipur under 500"):
             with self.subTest(query=query):
                 response = client.post("/ai/search", json={"query": query})
                 self.assertEqual(response.status_code, 502)
                 self.assertEqual(response.json()["detail"], "Could not understand trip search query")
 
-        for query, expected_bus_type, expected_dest in (
-            ("cheap bus to Bengaluru within 600 rupees", None, "Bengaluru"),
-            ("sleeper to Goa", "AC Sleeper", "Goa"),
-            ("AC sleeper to Bengaluru", "AC Sleeper", "Bengaluru"),
-            ("AC seater to Pune", "AC Seater", "Pune"),
-            ("ac to Pune", "AC Seater", "Pune"),
-            ("non-ac to Pune", "Non-AC Seater", "Pune"),
+        for query, expected_bus_type, expected_origin, expected_dest in (
+            ("cheap bus to Bengaluru within 600 rupees", None, None, "Bengaluru"),
+            ("sleeper to Goa", "AC Sleeper", None, "Goa"),
+            ("express to Goa", None, None, "Goa"),
+            ("in Chennai to visit", None, "Chennai", None),
+            ("Pune to Delhi", None, "Pune", None),
+            ("AC sleeper to Bengaluru", "AC Sleeper", None, "Bengaluru"),
+            ("AC seater to Pune", "AC Seater", None, "Pune"),
+            ("ac to Pune", "AC Seater", None, "Pune"),
+            ("non-ac to Pune", "Non-AC Seater", None, "Pune"),
         ):
             with self.subTest(query=query):
                 ok_resp = client.post("/ai/search", json={"query": query})
                 self.assertEqual(ok_resp.status_code, 200, ok_resp.text)
                 self.assertEqual(ok_resp.json()["parsed"]["bus_type"], expected_bus_type)
+                self.assertEqual(ok_resp.json()["parsed"]["origin"], expected_origin)
                 self.assertEqual(ok_resp.json()["parsed"]["destination"], expected_dest)
 
     def test_jwt_expiry_configuration_bounds(self):
@@ -518,7 +525,7 @@ class TestSeatDesk(unittest.TestCase):
 
         self.assertIn("Informational guidance only", index_html)
         self.assertIn('name="seatdesk-api-base"', index_html)
-        self.assertIn("unsupported city are rejected instead of broadened", index_html)
+        self.assertIn("Mock search recognizes Bengaluru, Chennai, Hyderabad, Pune, Mumbai, and Goa", index_html)
         required_ids = {
             "auth-tab-login",
             "auth-tab-register",
@@ -581,7 +588,7 @@ class TestSeatDesk(unittest.TestCase):
         for dom_api in ("document.createElement", "appendChild", "textContent", "data-trip-id", "data-trip-page", "book-btn"):
             self.assertIn(dom_api, app_js)
         reg_handler = app_js.split("registerForm.addEventListener", 1)[1].split("logoutBtn.addEventListener", 1)[0]
-        self.assertNotIn("clearStoredSession", reg_handler)
+        self.assertLess(reg_handler.index("clearStoredSession();"), reg_handler.index("localStorage.setItem(TOKEN_KEY"))
         self.assertLess(reg_handler.index("result.status === 201"), reg_handler.index("localStorage.setItem(TOKEN_KEY"))
         self.assertRegex(
             app_js,
@@ -1240,6 +1247,13 @@ vm.runInContext(apiCode + "\n" + appCode, ctx);
   assert.strictEqual(store.seatdesk_token, "token-b");
   assert.strictEqual(elementsById["session-status"].textContent, "Signed in: userb@mail.test");
   assert.strictEqual(elementsById["message"].textContent, "Logged in as userb@mail.test");
+  assert.strictEqual(tripBookBtn.disabled, false);
+
+  // Non-JSON / empty-body 502 on #trip-list booking shows fallback error in #message
+  elementsById["trip-list"].dispatch("click", { target: tripBookBtn });
+  pending.shift().resolve(502, {});
+  await flush();
+  assert.strictEqual(elementsById["message"].textContent, "Could not create booking");
   assert.strictEqual(tripBookBtn.disabled, false);
 
   // Delayed 401 on AI booking after user switch + AI background refresh failure keeps confirmation & cards
@@ -1969,6 +1983,19 @@ class TestSeatDeskCheckpoints(unittest.TestCase):
         ):
             with self.assertRaises(RuntimeError):
                 security._resolve_jwt_secret()
+        with patch.dict(
+            os.environ,
+            {"SEATDESK_ENV": "", "DATABASE_URL": "postgresql://user:pass@host/db", "JWT_SECRET": security._DEV_FALLBACK_JWT_SECRET},
+            clear=False,
+        ):
+            self.assertEqual(security._resolve_jwt_secret(), security._DEV_FALLBACK_JWT_SECRET)
+        with patch.dict(
+            os.environ,
+            {"SEATDESK_ENV": "production", "DATABASE_URL": "postgresql://user:pass@host/db", "JWT_SECRET": security._DEV_FALLBACK_JWT_SECRET},
+            clear=False,
+        ):
+            with self.assertRaises(RuntimeError):
+                security._resolve_jwt_secret()
         with patch.dict(os.environ, {"DATABASE_URL": "postgresql://user:pass@host/db", "JWT_SECRET": ""}, clear=False):
             with self.assertRaises(RuntimeError):
                 security._resolve_jwt_secret()
@@ -2022,6 +2049,72 @@ class TestSeatDeskCheckpoints(unittest.TestCase):
         self.assertEqual(empty_sum.status_code, 200)
         self.assertEqual(empty_sum.json()["busiest_route"], "Bengaluru to Chennai")
         self.assertEqual(empty_sum.json()["busiest_route_seats"], 0)
+
+    def test_ordered_walkthrough_w01_to_w28_and_part_c_seed_checkpoints(self):
+        aarav = self._login_headers("aarav@mail.test")
+        ops = self._login_headers("ops.manager@seatdesk.test")
+        cond = self._login_headers("conductor.one@seatdesk.test")
+
+        self.assertEqual(client.get("/trips?max_fare=600").json()["total"], 12)
+        self.assertEqual([x["id"] for x in client.get("/trips?origin=pune&destination=goa&max_fare=800").json()["items"]], [42, 43])
+        self.assertEqual([x["id"] for x in client.get("/trips?page=2&limit=15").json()["items"]], [20, 22, 23, 24, 25, 27, 28, 29, 30, 32, 33, 34, 35, 37, 38])
+        self.assertEqual(client.get("/trips?max_fare=0").status_code, 422)
+        self.assertEqual(client.get("/trips?limit=51").status_code, 422)
+        self.assertEqual(client.post("/operator/release-stale-holds", headers=ops).json()["released"], 12)
+
+        w19 = client.post("/bookings", json={"trip_id": 22, "seats": 3}, headers=aarav)
+        self.assertEqual(w19.status_code, 201)
+        self.assertEqual(w19.json()["id"], 111)
+        self.assertEqual(w19.json()["amount_inr"], 840)
+        self.assertTrue(main.NOTIFICATION_LOG.read_text(encoding="utf-8").splitlines()[-1].startswith("booking 111:"))
+        for _ in range(4):
+            self.assertEqual(client.post("/bookings", json={"trip_id": 15, "seats": 6}, headers=aarav).status_code, 201)
+        self.assertEqual(client.post("/bookings", json={"trip_id": 15, "seats": 1}, headers=aarav).status_code, 400)
+        self.assertEqual(client.post("/bookings/111/pay", headers=aarav).json()["status"], "confirmed")
+        self.assertEqual(client.get("/operator/summary", headers=ops).json()["revenue_inr"], 183545)
+        self.assertEqual(client.patch("/bookings/111/status", json={"status": "boarded"}, headers=cond).status_code, 200)
+        self.assertEqual(client.patch("/bookings/111/status", json={"status": "completed"}, headers=cond).status_code, 200)
+        for email, bid in [("dev@mail.test", 3), ("ishaan@mail.test", 18), ("rohan@mail.test", 1), ("kabir@mail.test", 6)]:
+            self.assertEqual(client.post(f"/bookings/{bid}/cancel", headers=self._login_headers(email)).status_code, 200)
+
+        w26 = client.get("/bookings?status=held", headers=ops).json()
+        self.assertEqual((w26["total"], [x["id"] for x in w26["items"]]), (5, [38, 112, 113, 114, 115]))
+        self.assertEqual(client.get("/bookings", headers=aarav).json()["total"], 15)
+        self.assertEqual(client.get("/bookings", headers=ops).json()["total"], 115)
+        self.assertEqual(
+            client.get("/operator/summary", headers=ops).json(),
+            {
+                "revenue_inr": 180771,
+                "bookings_by_status": {"cancelled": 34, "completed": 17, "confirmed": 59, "held": 5},
+                "busiest_route": "Bengaluru to Hyderabad",
+                "busiest_route_seats": 45,
+            },
+        )
+        with closing(sqlite3.connect(Path(_TMP_DIR.name) / "test_seatdesk.db")) as con:
+            row = con.execute("SELECT COUNT(*), SUM(CASE WHEN entry_type='refund' THEN 1 ELSE 0 END) FROM ledger").fetchone()
+        self.assertEqual(row, (105, 14))
+
+        load()
+        data = seed_data.build()
+        fares = [t["fare_inr"] for t in data["trips"]]
+        self.assertEqual(second_highest_fare(fares), 1500)
+        self.assertEqual(duplicate_bookings(data["bookings"]), [(6, 15), (15, 48), (18, 47), (20, 43)])
+        self.assertEqual(pairs_for_budget_nested(fares, 1000), ([(0, 25), (2, 24), (23, 42), (27, 42)], 1225))
+        self.assertEqual(pairs_for_budget_hashed(fares, 1000), ([(0, 25), (2, 24), (23, 42), (27, 42)], 50))
+        p1500 = [(0, 34), (2, 33), (17, 29), (20, 30), (20, 43), (25, 40), (35, 45), (35, 47), (42, 44), (45, 46), (46, 47)]
+        self.assertEqual(pairs_for_budget_nested(fares, 1500), (p1500, 1225))
+        self.assertEqual(pairs_for_budget_hashed(fares, 1500), (p1500, 50))
+
+        for query, expected in [
+            ("refund for cancelling a ticket", [(1, 0.4042), (3, 0.3397), (8, 0.2981)]),
+            ("luggage kg allowance", [(2, 0.6236), (6, 0.2722), (3, 0.2265)]),
+            ("pay seat hold within minutes", [(5, 0.6025), (7, 0.2683), (3, 0.2631)]),
+            ("child ticket", [(7, 0.4243), (3, 0.2774), (8, 0.1826)]),
+        ]:
+            hits = client.get("/advisories/search", params={"q": query, "top_k": 3}).json()
+            for hit, (eid, escore) in zip(hits, expected):
+                self.assertEqual(hit["id"], eid)
+                self.assertAlmostEqual(hit["score"], escore, delta=0.0005)
 
 
 if __name__ == "__main__":

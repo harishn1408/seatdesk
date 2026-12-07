@@ -409,13 +409,8 @@ if (registerForm) {
           return;
         }
         if (result.status === 201 && result.data.access_token) {
-          sessionSeq += 1;
-          roleDeskSeq += 1;
+          clearStoredSession();
           localStorage.setItem(TOKEN_KEY, result.data.access_token);
-          deskBookingsPage = 1;
-          deskContentEl.removeAttribute("aria-busy");
-          deskContentEl.replaceChildren();
-          setStudioMessage("");
           updateSessionIndicator(`Signed in: ${email} (passenger)`);
           setMessage(`Registered and signed in as ${email}`);
           registerForm.reset();
@@ -488,7 +483,7 @@ function handleBookClick(event, buttonClass, reportMessage, onSuccess, fallbackE
 }
 
 tripListEl.addEventListener("click", event => {
-  handleBookClick(event, "book-btn", setMessage, () => loadTrips(false), "");
+  handleBookClick(event, "book-btn", setMessage, () => loadTrips(false), "Could not create booking");
 });
 
 /* Studio Workspace */

@@ -73,10 +73,10 @@ For any shared or deployed instance, set `SEATDESK_ENV=production` and configure
 
 ### Switching to optional hosted PostgreSQL or Gemini
 
-- **PostgreSQL**: Set `DATABASE_URL=postgresql+psycopg://<user>:<password>@<host>:5432/<db>` (with `psycopg[binary]` or `psycopg2-binary` installed) and replace `.env.example`'s `JWT_SECRET` with a private random secret of at least 32 UTF-8 bytes (non-SQLite startups reject the example dev secret and shorter values with `RuntimeError`). Because seeded rows insert explicit primary-key `id` values, PostgreSQL identity sequences must be synced after seeding; `load_seed.py` executes `SELECT setval(pg_get_serial_sequence('<table>', 'id'), COALESCE((SELECT MAX(id) FROM <table>), 1))` for all five tables automatically when `engine.dialect.name == "postgresql"`.
+- **PostgreSQL**: Set `DATABASE_URL=postgresql+psycopg://<user>:<password>@<host>:5432/<db>` (with `psycopg[binary]` or `psycopg2-binary` installed); for any shared or production run (`SEATDESK_ENV=production`), replace `.env.example`'s `JWT_SECRET` with a private random secret of at least 32 UTF-8 bytes (empty/short secrets are rejected, and production mode rejects the example dev secret with `RuntimeError`). Because seeded rows insert explicit primary-key `id` values, PostgreSQL identity sequences must be synced after seeding; `load_seed.py` executes `SELECT setval(pg_get_serial_sequence('<table>', 'id'), COALESCE((SELECT MAX(id) FROM <table>), 1))` for all five tables automatically when `engine.dialect.name == "postgresql"`.
 - **Gemini**: Install `google-genai`, set `LLM_MODE=gemini`, and set `GEMINI_API_KEY` in `.env` (never commit `.env`).
 
-In the default mock mode, AI trip search recognizes Bengaluru, Chennai, Hyderabad, Pune, Mumbai, and Goa. A route request that names an unsupported city returns an understanding error instead of silently dropping that endpoint and showing broader results.
+In the default mock mode, `extract_trip_query` delegates directly to `mock_llm.mock_parse_trip_request` (recognizing Bengaluru, Chennai, Hyderabad, Pune, Mumbai, and Goa) and validates the result against `TripQuery`, returning `502` when nothing matches or a `... to ...` route has no supported city.
 
 ### Requirement interpretation
 
@@ -132,7 +132,7 @@ A dictionary lookup does not grow with the list's length because Python dictiona
 
 ## Verification log
 
-What follows is the end-to-end record of SeatDesk on a freshly loaded database—from seeding the five notebooks (`load_seed.py`) and auditing SQL inventory (`R1`–`R5`), through an ordered shift at the REST API (`W01`–`W28`, `C1`–`C4`), to clicking through the live browser desk (`F1`–`F10`) as passengers, operators, and conductors.
+What follows is the end-to-end record of SeatDesk on a freshly loaded database—from seeding the five tables (`load_seed.py`) and auditing SQL inventory (`R1`–`R5`), through an ordered shift at the REST API (`W01`–`W28`, `C1`–`C4`), to clicking through the live browser desk (`F1`–`F10`) as passengers, operators, and conductors.
 
 ### Part A — Seed loader and SQL reports (`R1`–`R5`)
 

@@ -199,12 +199,10 @@ app.add_middleware(_InnerExceptionMiddleware)
 
 
 def _resolve_cors_origins(value: str | None) -> list[str]:
-    if value is None:
-        return ["http://localhost:5500"]
-    origins = [origin.strip().rstrip("/") for origin in value.split(",") if origin.strip()]
-    if not origins or "*" in origins:
+    origins = [origin.strip().rstrip("/") for origin in (value or "").split(",") if origin.strip()]
+    if "*" in origins:
         raise RuntimeError("CORS_ORIGINS must contain explicit, comma-separated origins")
-    return origins
+    return origins or ["http://localhost:5500"]
 
 
 CORS_ORIGINS = _resolve_cors_origins(os.getenv("CORS_ORIGINS"))
