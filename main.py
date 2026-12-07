@@ -1,7 +1,6 @@
 """SeatDesk FastAPI application covering Part B booking API and Part C search/timetable."""
-from collections import OrderedDict, deque
 from collections.abc import Awaitable, Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import json
 import logging
 import math
@@ -72,20 +71,13 @@ logger = logging.getLogger("seatdesk")
 ACTIVE_SEAT_STATUSES = ("held", "confirmed", "boarded", "completed")
 _BOOKING_LOCK = threading.Lock()
 _ModelT = TypeVar("_ModelT", bound=Any)
-MAX_REQUEST_BODY_BYTES = 64 * 1024
-_PUBLIC_RATE_LIMIT_RULES = {
-    ("POST", "/auth/login"): (30, 60),
-    ("POST", "/auth/register"): (20, 60),
-    ("POST", "/ai/search"): (20, 60),
-}
-_MAX_RATE_LIMIT_BUCKETS = 4096
 
 
 @contextmanager
 def _booking_tx(db: Session) -> Iterator[None]:
-    """Serialize booking writes across threads and across multi-worker database processes."""
+    """Serialize booking writes across SQLite threads/processes; PostgreSQL uses FOR UPDATE."""
     is_sqlite = db.get_bind().dialect.name == "sqlite"
-    with _BOOKING_LOCK:
+    with (_BOOKING_LOCK if is_sqlite else nullcontext()):
         if is_sqlite:
             # Clear any prior read snapshot from auth dependencies before acquiring SQLite's write lock.
             if db.in_transaction():
@@ -202,125 +194,8 @@ class _InnerExceptionMiddleware:
             await response(scope, receive, send)
 
 
-class _RequestBodyLimitMiddleware:
-    def __init__(self, asgi_app: Callable[..., Awaitable[None]]) -> None:
-        self.app = asgi_app
-
-    async def __call__(
-        self,
-        scope: dict[str, Any],
-        receive: Callable[..., Awaitable[dict[str, Any]]],
-        send: Callable[..., Awaitable[None]],
-    ) -> None:
-        if scope["type"] != "http":
-            await self.app(scope, receive, send)
-            return
-
-        body = bytearray()
-        while True:
-            message = await receive()
-            if message["type"] == "http.disconnect":
-                return
-            if message["type"] != "http.request":
-                continue
-            chunk = message.get("body", b"")
-            if len(body) + len(chunk) > MAX_REQUEST_BODY_BYTES:
-                response = JSONResponse(
-                    {"detail": "Request body too large"},
-                    status_code=http_status.HTTP_413_CONTENT_TOO_LARGE,
-                )
-                await response(scope, receive, send)
-                return
-            body.extend(chunk)
-            if not message.get("more_body", False):
-                break
-
-        body_bytes = bytes(body)
-        body_sent = False
-
-        async def replay_body() -> dict[str, Any]:
-            nonlocal body_sent
-            if not body_sent:
-                body_sent = True
-                return {"type": "http.request", "body": body_bytes, "more_body": False}
-            return await receive()
-
-        await self.app(scope, replay_body, send)
-
-
-class _PublicRateLimitMiddleware:
-    def __init__(self, asgi_app: Callable[..., Awaitable[None]]) -> None:
-        self.app = asgi_app
-        self._lock = threading.Lock()
-        self._requests: OrderedDict[tuple[str, str], deque[float]] = OrderedDict()
-
-    def _record_request(
-        self,
-        key: tuple[str, str],
-        limit: int,
-        window_seconds: int,
-    ) -> float | None:
-        now = time.monotonic()
-        cutoff = now - window_seconds
-        with self._lock:
-            requests = self._requests.get(key)
-            if requests is not None:
-                while requests and requests[0] <= cutoff:
-                    requests.popleft()
-                if not requests:
-                    del self._requests[key]
-                    requests = None
-
-            if requests is None:
-                if len(self._requests) >= _MAX_RATE_LIMIT_BUCKETS:
-                    self._requests.popitem(last=False)
-                requests = deque()
-                self._requests[key] = requests
-            else:
-                self._requests.move_to_end(key)
-
-            if len(requests) >= limit:
-                return requests[0] + window_seconds - now
-            requests.append(now)
-            return None
-
-    async def __call__(
-        self,
-        scope: dict[str, Any],
-        receive: Callable[..., Awaitable[dict[str, Any]]],
-        send: Callable[..., Awaitable[None]],
-    ) -> None:
-        if scope["type"] != "http":
-            await self.app(scope, receive, send)
-            return
-
-        rule = _PUBLIC_RATE_LIMIT_RULES.get((scope["method"], scope["path"]))
-        if rule is not None:
-            limit, window_seconds = rule
-            client = scope.get("client")
-            client_ip = str(client[0]) if client else "unknown"
-            retry_after = self._record_request(
-                (client_ip, scope["path"]),
-                limit,
-                window_seconds,
-            )
-            if retry_after is not None:
-                response = JSONResponse(
-                    {"detail": "Rate limit exceeded"},
-                    status_code=http_status.HTTP_429_TOO_MANY_REQUESTS,
-                    headers={"Retry-After": str(max(1, math.ceil(retry_after)))},
-                )
-                await response(scope, receive, send)
-                return
-
-        await self.app(scope, receive, send)
-
-
-# Add innermost-to-outermost: _InnerExceptionMiddleware -> _RequestBodyLimitMiddleware
-# -> _PublicRateLimitMiddleware -> CORSMiddleware -> process_time_middleware.
+# Add innermost-to-outermost: _InnerExceptionMiddleware -> CORSMiddleware -> process_time_middleware.
 app.add_middleware(_InnerExceptionMiddleware)
-app.add_middleware(_RequestBodyLimitMiddleware)
-app.add_middleware(_PublicRateLimitMiddleware)
 
 
 def _resolve_cors_origins(value: str | None) -> list[str]:

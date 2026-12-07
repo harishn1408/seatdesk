@@ -49,19 +49,12 @@ class RegisterRequest(BaseModel):
 
 class LoginRequest(BaseModel):
     email: NoNulStr = Field(min_length=1, max_length=255)
-    password: str = Field(json_schema_extra={"maxLength": 4096})
+    password: str
 
     @field_validator("email")
     @classmethod
     def normalize_email(cls, value: str) -> str:
         return value.strip().lower()
-
-    @field_validator("password", mode="before")
-    @classmethod
-    def limit_password_length(cls, value: object) -> object:
-        if isinstance(value, str) and len(value) > 4096:
-            raise ValueError("Password must not exceed 4096 characters")
-        return value
 
 
 class TokenResponse(BaseModel):

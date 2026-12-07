@@ -60,15 +60,6 @@ def tearDownModule() -> None:
     _TMP_DIR.cleanup()
 
 
-def _clear_rate_limits() -> None:
-    cur = main.app.middleware_stack
-    while cur is not None:
-        if isinstance(cur, main._PublicRateLimitMiddleware):
-            with cur._lock:
-                cur._requests.clear()
-        cur = getattr(cur, "app", None)
-
-
 class TestSeatDesk(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -78,47 +69,10 @@ class TestSeatDesk(unittest.TestCase):
         r = client.post("/auth/login", json={"email": "conductor.one@seatdesk.test", "password": "SeatDesk@2026"})
         cls._conductor_token = r.json()["access_token"]
 
-    def setUp(self) -> None:
-        _clear_rate_limits()
-
     def test_health(self):
         response = client.get("/health")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), {"status": "ok"})
-
-    def test_request_body_size_limit(self):
-        body = b'{"email":"a@mail.test","password":"' + b"a" * main.MAX_REQUEST_BODY_BYTES + b'"}'
-        response = client.post(
-            "/auth/login",
-            content=body,
-            headers={
-                "Content-Type": "application/json",
-                "Origin": "http://localhost:5500",
-            },
-        )
-        self.assertEqual(response.status_code, 413)
-        self.assertEqual(response.json(), {"detail": "Request body too large"})
-        self.assertEqual(response.headers.get("access-control-allow-origin"), "http://localhost:5500")
-
-    def test_public_endpoint_rate_limits_are_per_client(self):
-        limited_client = TestClient(main.app, client=("198.51.100.73", 50000))
-        other_client = TestClient(main.app, client=("198.51.100.74", 50000))
-        try:
-            for (method, path), (limit, window_seconds) in main._PUBLIC_RATE_LIMIT_RULES.items():
-                for _ in range(limit):
-                    response = limited_client.request(method, path, json={})
-                    self.assertEqual(response.status_code, 422, response.text)
-
-                limited = limited_client.request(method, path, json={})
-                self.assertEqual(limited.status_code, 429)
-                self.assertGreaterEqual(int(limited.headers["Retry-After"]), 1)
-                self.assertLessEqual(int(limited.headers["Retry-After"]), window_seconds)
-
-            self.assertEqual(limited_client.get("/health").status_code, 200)
-            self.assertEqual(other_client.post("/auth/login", json={}).status_code, 422)
-        finally:
-            limited_client.close()
-            other_client.close()
 
     def test_removed_extra_health_route(self):
         response = client.get("/health/db")
@@ -176,7 +130,8 @@ class TestSeatDesk(unittest.TestCase):
             json={"email": "aarav@mail.test", "password": "a" * 4097},
         )
         self.assertEqual(long_email.status_code, 422)
-        self.assertEqual(long_password.status_code, 422)
+        self.assertEqual(long_password.status_code, 401)
+        self.assertEqual(long_password.json()["detail"], "Wrong email or password")
         self.assertFalse(security.verify_password("a" * 100_000, security.DUMMY_PASSWORD_HASH))
         self.assertFalse(security.verify_password("\ud800", security.DUMMY_PASSWORD_HASH))
         for email_addr in ("aarav@mail.test", "missing.user@mail.test"):
@@ -1457,7 +1412,6 @@ class TestSeatDeskCheckpoints(unittest.TestCase):
         super().tearDownClass()
 
     def setUp(self) -> None:
-        _clear_rate_limits()
         load()
 
     def _login_headers(self, email: str) -> dict[str, str]:
@@ -1610,12 +1564,20 @@ class TestSeatDeskCheckpoints(unittest.TestCase):
     def test_gemini_mode_error_maps_to_502(self):
         seen_models: list[object] = []
         seen_instructions: list[object] = []
+        seen_keys: list[object] = []
+        seen_timeouts: list[object] = []
 
         def _fake_config(**kwargs: object) -> object:
             seen_instructions.append(kwargs.get("system_instruction"))
             return types.SimpleNamespace(**kwargs)
 
-        fake_types = types.SimpleNamespace(GenerateContentConfig=_fake_config)
+        def _fake_http_options(**kwargs: object) -> object:
+            return types.SimpleNamespace(**kwargs)
+
+        fake_types = types.SimpleNamespace(
+            GenerateContentConfig=_fake_config,
+            HttpOptions=_fake_http_options,
+        )
 
         def _mock_modules(handler: object) -> dict[str, object]:
             class _Models:
@@ -1624,7 +1586,10 @@ class TestSeatDeskCheckpoints(unittest.TestCase):
                     return handler()  # type: ignore[operator]
 
             class _Client:
-                def __init__(self, **_kwargs: object) -> None:
+                def __init__(self, **kwargs: object) -> None:
+                    seen_keys.append(kwargs.get("api_key"))
+                    opts = kwargs.get("http_options")
+                    seen_timeouts.append(getattr(opts, "timeout", None))
                     self.models = _Models()
 
             fake_genai = types.SimpleNamespace(Client=_Client, types=fake_types)
@@ -1634,10 +1599,15 @@ class TestSeatDeskCheckpoints(unittest.TestCase):
                 "google.genai.types": fake_types,
             }
 
+        with patch.dict(os.environ, {"LLM_MODE": "gemini", "GEMINI_API_KEY": "   "}):
+            blank_resp = client.post("/ai/search", json={"query": "Pune to Goa"})
+        self.assertEqual(blank_resp.status_code, 502)
+        self.assertEqual(blank_resp.json()["detail"], "GEMINI_API_KEY is not configured")
+
         def _raise_outage() -> object:
             raise RuntimeError("simulated Gemini outage")
 
-        gemini_env = {"LLM_MODE": "gemini", "GEMINI_API_KEY": "test-key"}
+        gemini_env = {"LLM_MODE": "gemini", "GEMINI_API_KEY": "  test-key  "}
         with self.assertLogs("seatdesk", level="ERROR") as gem_logs:
             with patch.dict(os.environ, gemini_env), patch.dict(sys.modules, _mock_modules(_raise_outage)):
                 resp = client.post("/ai/search", json={"query": "Pune to Goa"})
@@ -1673,6 +1643,8 @@ class TestSeatDeskCheckpoints(unittest.TestCase):
         self.assertEqual(ok_resp.json()["total"], 2)
         self.assertEqual([item["id"] for item in ok_resp.json()["trips"]], [42, 43])
         self.assertEqual(seen_models, ["gemini-3.5-flash-lite"] * 3)
+        self.assertEqual(seen_keys, ["test-key"] * 3)
+        self.assertEqual(seen_timeouts, [15_000] * 3)
         self.assertTrue(all("null" in str(instr).lower() for instr in seen_instructions))
 
     def test_multiprocess_booking_capacity_and_pg_locks(self):
@@ -1682,6 +1654,38 @@ class TestSeatDeskCheckpoints(unittest.TestCase):
             select(main.Trip).where(main.Trip.id == 15).with_for_update().compile(dialect=postgresql.dialect())
         )
         self.assertIn("FOR UPDATE", pg_sql)
+        self.assertFalse(db_module.engine.pool._pre_ping)
+        pg_probe = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                "from unittest.mock import patch; "
+                "import sqlalchemy; "
+                "\nwith patch('sqlalchemy.create_engine') as m:\n    import db\n"
+                "assert m.call_args.kwargs.get('pool_pre_ping') is True",
+            ],
+            cwd=str(ROOT_DIR),
+            env={**os.environ, "DATABASE_URL": "postgresql+psycopg://user:pass@localhost/seatdesk"},
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(pg_probe.returncode, 0, pg_probe.stderr)
+
+        class _FakePgSession:
+            def get_bind(self):
+                return types.SimpleNamespace(dialect=types.SimpleNamespace(name="postgresql"))
+
+            def rollback(self) -> None:
+                pass
+
+        with main._BOOKING_LOCK:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as lock_pool:
+                def _enter_pg_tx() -> bool:
+                    with main._booking_tx(_FakePgSession()):  # type: ignore[arg-type]
+                        return True
+
+                entered = lock_pool.submit(_enter_pg_tx)
+                self.assertTrue(entered.result(timeout=2.0))
 
         mp_db = Path(_TMP_DIR.name) / "mp_race.db"
         mp_log = Path(_TMP_DIR.name) / "mp_notifications.log"

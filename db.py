@@ -18,6 +18,7 @@ SQLITE_INT_MAX = (1 << 63) - 1
 engine = create_engine(
     DATABASE_URL,
     connect_args={"check_same_thread": False, "timeout": 30.0} if IS_SQLITE else {},
+    pool_pre_ping=not IS_SQLITE,
 )
 
 if IS_SQLITE:

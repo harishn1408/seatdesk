@@ -44,7 +44,7 @@ python -m http.server 5500
 
 Open `http://localhost:5500` in your browser (API docs are available at `http://127.0.0.1:8000/docs`). Running `python load_seed.py` drops and recreates all five tables before reloading the seed dataset, so treat it as a destructive reset back to the fixed demo state.
 
-## Verify
+### Verify
 
 Before opening the counter to live traffic, the automated suite exercises every constraint, transaction, algorithm, and browser state machine against an isolated temporary SQLite database:
 
@@ -78,7 +78,7 @@ For any shared or deployed instance, set `SEATDESK_ENV=production` and configure
 
 In the default mock mode, AI trip search recognizes Bengaluru, Chennai, Hyderabad, Pune, Mumbai, and Goa. A route request that names an unsupported city returns an understanding error instead of silently dropping that endpoint and showing broader results.
 
-## Requirement interpretation
+### Requirement interpretation
 
 The supplied `advisories.py` is used unchanged as required. Its sample text mentions automatic expiry of unpaid holds and full refunds for departures delayed by more than two hours. Those statements are searchable advisory content, not executable booking rules.
 
@@ -91,8 +91,8 @@ Every interaction across the desk flows through a strict HTTP contract where rol
 | Method & Path | Role | Success | Failure cases |
 | --- | --- | --- | --- |
 | `GET /health` | anyone | `200` `{"status": "ok"}` | — |
-| `POST /auth/register` | anyone | `201` `{"access_token", "token_type"}` | `400` email exists; `422` missing field or password `< 8` chars / `> 72` bytes; `429` rate limit |
-| `POST /auth/login` | anyone | `200` `{"access_token", "token_type"}` | `401` `Wrong email or password`; `422` missing or oversized field; `429` rate limit |
+| `POST /auth/register` | anyone | `201` `{"access_token", "token_type"}` | `400` email exists; `422` missing field or password `< 8` chars / `> 72` bytes |
+| `POST /auth/login` | anyone | `200` `{"access_token", "token_type"}` | `401` `Wrong email or password`; `422` missing or invalid email |
 | `GET /auth/me` | signed-in user | `200` `{id, email, full_name, role}` | `401` missing, invalid, or expired token |
 | `GET /trips` | anyone | `200` paged future trips (`items`, `total`, `page`, `limit`) | `422` invalid query constraint or text filter over its field limit |
 | `GET /trips/{trip_id}` | anyone | `200` one trip with `seats_left` | `404` unknown trip |
@@ -104,12 +104,11 @@ Every interaction across the desk flows through a strict HTTP contract where rol
 | `GET /operator/summary` | `operator` | `200` revenue, status counts, busiest route | `401`; `403` other roles |
 | `POST /operator/release-stale-holds` | `operator` | `200` `{"released", "booking_ids"}` | `401`; `403` other roles |
 | `GET /routes/{route_id}/timetable` | anyone | `200` merged operator trip list | `404` unknown route; `422` missing or over-50-character `operator_a` / `operator_b` |
-| `POST /ai/search` | anyone | `200` `{parsed, total, trips}` | `422` invalid body; `429` rate limit; `502` empty or invalid model reply |
+| `POST /ai/search` | anyone | `200` `{parsed, total, trips}` | `422` invalid body; `502` empty or invalid model reply |
 | `GET /advisories/search` | anyone | `200` ranked `[{id, title, score}]` | `422` `q` missing / outside `3..1000` chars or `top_k` outside `1..8` |
 
 Behavior notes:
-- All request bodies are limited to 64 KiB (`413` when exceeded). Login email is limited to 255 characters and login password to 4096; registration passwords are limited to 8–72 characters and 72 UTF-8 bytes. Trip origin/destination filters are limited to 50 characters, bus type to 20, and advisory queries to 1000.
-- In-process per-client rate limits are 30 `POST /auth/login`, 20 `POST /auth/register`, and 20 `POST /ai/search` requests per 60 seconds; excess requests return `429` with `Retry-After`. Counters are process-local and reset on restart, so multi-worker or proxied deployments need a shared gateway limiter and correctly trusted client IP forwarding.
+- Registration passwords are limited to 8–72 characters and 72 UTF-8 bytes (`422`), while login treats any over-72-byte password as a wrong password (`401`). Login email is limited to 255 characters, trip origin/destination/operator filters to 50 characters, bus type and booking status to 20, AI queries (`POST /ai/search`) to 1000, and advisory queries (`GET /advisories/search`) to 3–1000.
 - `POST /bookings` creates a new `held` booking on every accepted call and appends to `notifications.log` via a best-effort post-response background task; write failures are logged without changing the committed booking response. There is no payload deduplication, so retries after a lost response can create another booking. Repeat `pay`, `cancel`, and `status` transitions reject with `400`, repeat `register` rejects with `400`, and repeat `release-stale-holds` returns `released=0`.
 - Simulation clock & hold expiry: `DESK_NOW` (`2026-12-01 09:00:00`) is fixed, so new holds take `created_at = DESK_NOW`, never expire on wall-clock time alone, and stale holds (`created_at < '2026-12-01 08:45:00'`, strictly more than 15 minutes old) are released only when an operator calls `POST /operator/release-stale-holds`.
 - `GET /bookings?status=<value>` filters on any non-empty trimmed string and returns `200` with `total=0` and `items=[]` for unknown status values rather than `422`.
