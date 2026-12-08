@@ -19,6 +19,10 @@ function buildTripsUrl(origin, destination, maxFare, page) {
   return query ? `${API_BASE}/trips?${query}` : `${API_BASE}/trips`;
 }
 
+function fetchTrips(origin, destination, maxFare, page) {
+  return fetch(buildTripsUrl(origin, destination, maxFare, page)).then(res => res.json());
+}
+
 function parseResponsePayload(rawText) {
   const trimmed = rawText ? rawText.trim() : "";
   if (!trimmed) {

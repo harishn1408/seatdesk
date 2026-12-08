@@ -590,17 +590,19 @@ class TestSeatDesk(unittest.TestCase):
         reg_handler = app_js.split("registerForm.addEventListener", 1)[1].split("logoutBtn.addEventListener", 1)[0]
         self.assertLess(reg_handler.index("clearStoredSession();"), reg_handler.index("localStorage.setItem(TOKEN_KEY"))
         self.assertLess(reg_handler.index("result.status === 201"), reg_handler.index("localStorage.setItem(TOKEN_KEY"))
+        fetch_trips_fn = api_js.split("function fetchTrips", 1)[1].split("}", 1)[0]
         self.assertRegex(
-            app_js,
+            fetch_trips_fn,
             r"fetch\(\s*buildTripsUrl\([^)]*\)\s*\)\s*\.then\(\s*res\s*=>\s*res\.json\(\)\s*\)",
         )
         load_trips_fn = app_js.split("function loadTrips", 1)[1].split("searchForm.addEventListener", 1)[0]
         fare_guard_idx = load_trips_fn.index('setMessage("Max fare must be a positive whole number");')
         fare_return_idx = load_trips_fn.index("return;", fare_guard_idx)
-        trip_fetch_idx = load_trips_fn.index("fetch(buildTripsUrl(")
+        trip_fetch_idx = load_trips_fn.index("fetchTrips(origin, destination, maxFare, pageToLoad)")
         self.assertLess(fare_return_idx, trip_fetch_idx)
         self.assertIn("++tripSearchSeq", load_trips_fn)
         self.assertEqual(load_trips_fn.count("requestSeq !== tripSearchSeq"), 2)
+        self.assertNotIn("fetch(", app_js)
         pager_handler = app_js.split("tripPaginationEl.addEventListener", 1)[1].split("function setAuthMode", 1)[0]
         self.assertIn('tripListEl.hasAttribute("aria-busy")', pager_handler)
 
