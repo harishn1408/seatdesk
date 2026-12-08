@@ -255,8 +255,7 @@ function loadTrips(updateMessage, requestedPage, reportError) {
   const showStatus = Boolean(updateMessage || reportError);
   const requestSeq = ++tripSearchSeq;
   tripListEl.setAttribute("aria-busy", "true");
-  fetch(buildTripsUrl(origin, destination, maxFare, pageToLoad))
-    .then(res => res.json())
+  fetchTrips(origin, destination, maxFare, pageToLoad)
     .then(data => {
       if (requestSeq !== tripSearchSeq) {
         return;
