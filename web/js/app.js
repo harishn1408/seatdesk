@@ -109,6 +109,11 @@ function updateLogoutButton() {
   }
 }
 
+function focusLogin() {
+  setAuthMode("login");
+  emailInput.focus();
+}
+
 function clearStoredSession() {
   sessionSeq += 1;
   roleDeskSeq += 1;
@@ -123,6 +128,7 @@ function clearStoredSession() {
 function clearIfUnauthorized(status) {
   if (status === 401) {
     clearStoredSession();
+    focusLogin();
   }
 }
 
@@ -441,8 +447,7 @@ if (registerForm) {
 logoutBtn.addEventListener("click", () => {
   if (!localStorage.getItem(TOKEN_KEY)) {
     clearStoredSession();
-    setAuthMode("login");
-    emailInput.focus();
+    focusLogin();
     setMessage("Please sign in to continue");
     return;
   }
@@ -458,6 +463,7 @@ function handleBookClick(event, buttonClass, reportMessage, onSuccess, fallbackE
   const token = localStorage.getItem(TOKEN_KEY);
   if (!token) {
     reportMessage("Please log in first");
+    focusLogin();
     return;
   }
 
@@ -868,6 +874,7 @@ function loadRoleDesk(showMessage = true, requestedPage = deskBookingsPage, repo
     if (showMessage) {
       setStudioMessage("Please log in first");
     }
+    focusLogin();
     return;
   }
 
@@ -963,6 +970,7 @@ function loadRoleDesk(showMessage = true, requestedPage = deskBookingsPage, repo
           deskContentEl.removeAttribute("aria-busy");
           if (sumRes.status === 401 || bRes.status === 401) {
             clearStoredSession();
+            focusLogin();
             const errRes = sumRes.status === 401 ? sumRes : bRes;
             showStudioDetail(errRes.data, "Session invalid");
             return;
@@ -1079,6 +1087,7 @@ deskContentEl.addEventListener("click", event => {
   const token = localStorage.getItem(TOKEN_KEY);
   if (!token) {
     setStudioMessage("Please log in first");
+    focusLogin();
     return;
   }
 

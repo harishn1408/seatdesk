@@ -1275,6 +1275,28 @@ vm.runInContext(apiCode + "\n" + appCode, ctx);
     return null;
   }
 
+  // Protected actions while signed out reveal and focus the login form
+  authTabsEl.dispatch("click", { target: authRegisterTab });
+  focusedElement = null;
+  const signedOutTripBookBtn = findButton(elementsById["trip-list"], b => b.classList.contains("book-btn"));
+  elementsById["trip-list"].dispatch("click", { target: signedOutTripBookBtn });
+  assert.strictEqual(focusedElement, elementsById["email"]);
+  assert.strictEqual(elementsById["login-form"].classList.contains("is-hidden"), false);
+  assert.strictEqual(elementsById["register-form"].classList.contains("is-hidden"), true);
+  assert.strictEqual(pending.length, 0);
+
+  focusedElement = null;
+  elementsById["load-desk-btn"].dispatch("click");
+  assert.strictEqual(focusedElement, elementsById["email"]);
+
+  const staleProtectedAction = makeEl("button");
+  elementsById["desk-content"].appendChild(staleProtectedAction);
+  focusedElement = null;
+  elementsById["desk-content"].dispatch("click", { target: staleProtectedAction });
+  assert.strictEqual(focusedElement, elementsById["email"]);
+  assert.strictEqual(pending.length, 0);
+  elementsById["desk-content"].replaceChildren();
+
   // Delayed 401 on trip booking or AI booking after user switch does not log out new user
   elementsById["email"].value = "usera@mail.test";
   elementsById["password"].value = "SeatDesk@2026";
@@ -1455,6 +1477,15 @@ vm.runInContext(apiCode + "\n" + appCode, ctx);
   await flush();
   assert.strictEqual(store.seatdesk_token, "token-kiran");
   assert.strictEqual(elementsById["desk-content"].hasAttribute("aria-busy"), false);
+
+  // An expired session from a protected action clears the token and focuses login
+  elementsById["load-desk-btn"].dispatch("click");
+  focusedElement = null;
+  pending.shift().resolve(401, { detail: "Invalid or expired token" });
+  await flush();
+  assert.strictEqual(store.seatdesk_token, undefined);
+  assert.strictEqual(focusedElement, elementsById["email"]);
+  assert.strictEqual(elementsById["login-form"].classList.contains("is-hidden"), false);
 })().catch(err => {
   console.error(err);
   process.exit(1);
