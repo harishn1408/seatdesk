@@ -544,6 +544,8 @@ class TestSeatDesk(unittest.TestCase):
         self.assertIn("<title>SeatDesk | Intercity Bus Trip Search &amp; Booking Demo</title>", index_html)
         self.assertIn('name="description"', index_html)
         self.assertIn('rel="canonical"', index_html)
+        self.assertIn('<link rel="icon" type="image/svg+xml" href="favicon.svg">', index_html)
+        self.assertTrue((web_dir / "favicon.svg").is_file())
         schema_match = re.search(
             r'<script type="application/ld\+json">\s*(.*?)\s*</script>',
             index_html,
@@ -565,7 +567,9 @@ class TestSeatDesk(unittest.TestCase):
         self.assertLess(index_html.index('id="auth-heading"'), index_html.index('id="auth-error"'))
         self.assertIn('<header class="studio-header">', index_html)
         self.assertIn('<section id="pane-ai"', index_html)
+        self.assertIn('<h2 id="trips-heading" class="visually-hidden">Available trips</h2>', index_html)
         self.assertIn('aria-label="Available trips"', index_html)
+        self.assertIn('aria-labelledby="trips-heading"', index_html)
         self.assertIn('aria-label="Trip search"', index_html)
         self.assertIn(">Please sign in</button>", index_html)
         required_ids = {
@@ -822,6 +826,7 @@ for (const id of neededIds) {
 }
 elementsById["auth-error"].className = "auth-error is-hidden";
 elementsById["role-nav-link"].setAttribute("hidden", "");
+elementsById["load-desk-btn"].textContent = "Load My Desk";
 elementsById["search-form"]._submitBtn = makeEl("button");
 elementsById["login-form"]._submitBtn = makeEl("button");
 elementsById["register-form"]._submitBtn = makeEl("button");
@@ -841,6 +846,7 @@ for (const [containerId, promptAttr, prompts] of [
 }
 const authTabsEl = makeEl("div");
 const studioTabsEl = makeEl("div");
+const deskHeroEl = makeEl("section");
 const primaryNavEl = makeEl("nav");
 const tripsNavLink = makeEl("a");
 tripsNavLink.setAttribute("href", "#search-panel");
@@ -1000,6 +1006,7 @@ const ctx = {
       sel === ".auth-tabs" ? authTabsEl
         : sel === ".studio-tabs" ? studioTabsEl
           : sel === ".primary-nav" ? primaryNavEl
+            : sel === ".desk-hero" ? deskHeroEl
             : null
     ),
     createElement: tag => makeEl(tag),
@@ -1197,9 +1204,11 @@ vm.runInContext(apiCode + "\n" + appCode, ctx);
   assert.strictEqual(store.seatdesk_token, "diya-token");
   assert.strictEqual(elementsById["session-status"].textContent, "Signed in: diya@mail.test (passenger)");
   assert.strictEqual(elementsById["login-card"].classList.contains("is-hidden"), true);
+  assert.strictEqual(deskHeroEl.classList.contains("is-authenticated"), true);
   assert.strictEqual(elementsById["role-nav-link"].textContent, "My Bookings");
   assert.strictEqual(elementsById["role-nav-link"].hasAttribute("hidden"), false);
   assert.strictEqual(elementsById["role-nav-link"].getAttribute("aria-current"), "location");
+  assert.strictEqual(elementsById["load-desk-btn"].textContent, "Refresh My Desk");
   assert(textTree(elementsById["desk-content"]).includes("#610"));
   assert.deepStrictEqual(loggedPathsSince(passengerLoginStart), [
     "/auth/login",
@@ -1396,6 +1405,7 @@ vm.runInContext(apiCode + "\n" + appCode, ctx);
   assert.strictEqual(elementsById["conductor-booking-id"].getAttribute("aria-label"), "Booking ID");
   assert.strictEqual(elementsById["role-nav-link"].textContent, "Boarding Desk");
   assert.strictEqual(elementsById["role-nav-link"].getAttribute("aria-current"), "location");
+  assert.strictEqual(elementsById["load-desk-btn"].textContent, "Refresh My Desk");
   assert.deepStrictEqual(loggedPathsSince(conductorLoginStart), ["/auth/login", "/auth/me"]);
   assert.strictEqual(elementsById["login-card"].classList.contains("is-hidden"), true);
   assert.strictEqual(findButton(elementsById["trip-list"], b => b.classList.contains("book-btn")), null);
@@ -1411,6 +1421,7 @@ vm.runInContext(apiCode + "\n" + appCode, ctx);
   assert.strictEqual(elementsById["session-status"].textContent, "Signed in: ops.manager@seatdesk.test (operator)");
   assert.strictEqual(elementsById["role-nav-link"].textContent, "Operations");
   assert.strictEqual(elementsById["role-nav-link"].getAttribute("aria-current"), "location");
+  assert.strictEqual(elementsById["load-desk-btn"].textContent, "Refresh My Desk");
   assert.deepStrictEqual(loggedPathsSince(operatorLoginStart), [
     "/auth/login",
     "/auth/me",
@@ -1490,12 +1501,14 @@ vm.runInContext(apiCode + "\n" + appCode, ctx);
   assert.strictEqual(elementsById["login-form"]._submitBtn.disabled, false);
   assert.strictEqual(elementsById["login-form"]._submitBtn.hasAttribute("aria-busy"), false);
   assert.strictEqual(elementsById["login-card"].classList.contains("is-hidden"), false);
+  assert.strictEqual(deskHeroEl.classList.contains("is-authenticated"), false);
   assert.strictEqual(elementsById["role-nav-link"].hasAttribute("hidden"), true);
   assert.strictEqual(elementsById["role-nav-link"].hasAttribute("aria-current"), false);
   assert.strictEqual(tripsNavLink.getAttribute("aria-current"), "location");
   assert.strictEqual(elementsById["session-status"].textContent, "Not signed in");
   assert.strictEqual(elementsById["message"].textContent, "Signed out");
   assert.strictEqual(elementsById["logout-btn"].textContent, "Please sign in");
+  assert.strictEqual(elementsById["load-desk-btn"].textContent, "Load My Desk");
   pendingLogin.resolve(200, { access_token: "aarav-token", token_type: "bearer" });
   await flush();
   assert.strictEqual(store.seatdesk_token, undefined);

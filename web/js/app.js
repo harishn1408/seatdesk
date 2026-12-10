@@ -8,6 +8,7 @@ const authSubtitleEl = document.getElementById("auth-subtitle");
 const demoHelpEl = document.getElementById("demo-help");
 const authErrorEl = document.getElementById("auth-error");
 const loginCardEl = document.getElementById("login-card");
+const deskHeroEl = document.querySelector(".desk-hero");
 const authTabsEl = document.querySelector(".auth-tabs");
 const registerForm = document.getElementById("register-form");
 const registerNameInput = document.getElementById("register-name");
@@ -206,9 +207,18 @@ function updateLogoutButton() {
   }
 }
 
+function setRoleDeskButtonLabel(loaded) {
+  if (loadDeskBtn) {
+    loadDeskBtn.textContent = loaded ? "Refresh My Desk" : "Load My Desk";
+  }
+}
+
 function setAuthCardVisible(visible) {
   if (loginCardEl) {
     loginCardEl.classList.toggle("is-hidden", !visible);
+  }
+  if (deskHeroEl) {
+    deskHeroEl.classList.toggle("is-authenticated", !visible);
   }
 }
 
@@ -286,6 +296,7 @@ function clearStoredSession(preserveBusyButton = null) {
   deskBookingsPage = 1;
   deskContentEl.removeAttribute("aria-busy");
   deskContentEl.replaceChildren();
+  setRoleDeskButtonLabel(false);
   setStudioMessage("");
   updateSessionIndicator("Not signed in");
   if (lastTripItems) {
@@ -1249,6 +1260,7 @@ function loadRoleDesk(
           deskBookingsPage = Number(bRes.data.page) || pageToLoad;
           deskContentEl.replaceChildren(createRoleBanner());
           renderPaginatedBookings(bRes.data, user.role, deskBookingsPage);
+          setRoleDeskButtonLabel(true);
           if (showMessage) {
             setStudioMessage(`Loaded ${bRes.data.total} booking(s) for ${user.email}`);
           }
@@ -1285,6 +1297,7 @@ function loadRoleDesk(
         form.appendChild(boardBtn);
         form.appendChild(compBtn);
         deskContentEl.replaceChildren(createRoleBanner(), form);
+        setRoleDeskButtonLabel(true);
         if (showMessage) {
           setStudioMessage(`Conductor boarding desk ready for ${user.full_name}`);
         }
@@ -1354,6 +1367,7 @@ function loadRoleDesk(
 
           deskContentEl.replaceChildren(createRoleBanner(), kpis, actions);
           renderPaginatedBookings(bRes.data, user.role, deskBookingsPage);
+          setRoleDeskButtonLabel(true);
           if (showMessage) {
             setStudioMessage("Operator summary loaded");
           }

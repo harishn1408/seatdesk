@@ -6,6 +6,7 @@
   <meta name="seatdesk-api-base" content="http://127.0.0.1:8000">
   <meta name="description" content="Explore SeatDesk, a demo intercity bus app for searching trips, comparing operator timetables, and managing seat bookings across six Indian cities.">
   <link rel="canonical" href="https://seatdesk-frontend.onrender.com/">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="SeatDesk">
   <meta property="og:title" content="SeatDesk | Intercity Bus Trip Search &amp; Booking Demo">
@@ -148,7 +149,8 @@
       </div>
     </section>
 
-    <section id="trip-list" class="trip-list" aria-label="Available trips" aria-live="polite"></section>
+    <h2 id="trips-heading" class="visually-hidden">Available trips</h2>
+    <section id="trip-list" class="trip-list" aria-label="Available trips" aria-labelledby="trips-heading" aria-live="polite"></section>
 
     <nav id="trip-pagination" class="trip-pagination is-hidden" aria-label="Trip pagination"></nav>
 
