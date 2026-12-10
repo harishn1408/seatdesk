@@ -4,12 +4,39 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="seatdesk-api-base" content="http://127.0.0.1:8000">
-  <title>SeatDesk — Intercity Corridor Desk</title>
+  <meta name="description" content="Explore SeatDesk, a demo intercity bus app for searching trips, comparing operator timetables, and managing seat bookings across six Indian cities.">
+  <link rel="canonical" href="https://seatdesk-frontend.onrender.com/">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="SeatDesk">
+  <meta property="og:title" content="SeatDesk | Intercity Bus Trip Search &amp; Booking Demo">
+  <meta property="og:description" content="Search demo intercity bus trips, compare operator timetables, and explore role-based seat booking workflows.">
+  <meta property="og:url" content="https://seatdesk-frontend.onrender.com/">
+  <meta name="twitter:card" content="summary">
+  <title>SeatDesk | Intercity Bus Trip Search &amp; Booking Demo</title>
   <link rel="stylesheet" href="css/style.css">
+  <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "WebApplication",
+      "name": "SeatDesk",
+      "url": "https://seatdesk-frontend.onrender.com/",
+      "description": "A demo intercity bus application for searching trips, comparing operator timetables, and managing seat bookings across Bengaluru, Chennai, Hyderabad, Pune, Mumbai, and Goa.",
+      "applicationCategory": "TravelApplication",
+      "operatingSystem": "Any",
+      "inLanguage": "en",
+      "isAccessibleForFree": true,
+      "featureList": [
+        "Search trips by origin, destination, and fare",
+        "Natural-language trip search",
+        "Compare two-operator timetables",
+        "Role-based booking operations"
+      ]
+    }
+  </script>
 </head>
 <body>
   <header class="site-header">
-    <nav class="navbar">
+    <div class="navbar">
       <div class="brand">
         <span class="brand-name">SeatDesk</span>
         <span class="brand-tag">Corridor Operations Desk</span>
@@ -17,9 +44,9 @@
       <div class="nav-meta">
         <span class="nav-pill">10 Active Corridors · Fixed Demo Clock</span>
         <span id="session-status" class="nav-pill">Not signed in</span>
-        <button id="logout-btn" type="button" class="nav-logout-btn">Sign Out</button>
+        <button id="logout-btn" type="button" class="nav-logout-btn">Please sign in</button>
       </div>
-    </nav>
+    </div>
   </header>
 
   <main class="container">
@@ -28,7 +55,7 @@
         <div class="showcase-glow"></div>
         <div class="hero-copy">
           <p class="hero-eyebrow">Intercity Operations Pilot</p>
-          <h1>Every corridor seat, held and tracked.</h1>
+          <h1>Search intercity bus trips and manage seat bookings.</h1>
           <p class="hero-sub">Search active departures across Bengaluru, Chennai, Hyderabad, Pune, Mumbai, and Goa using the deterministic demo clock (2026-12-01 09:00) with operator-triggered release for holds older than 15 minutes.</p>
         </div>
         <div class="hero-meta">
@@ -43,14 +70,14 @@
         </div>
       </div>
 
-      <section class="login-card">
-        <div class="auth-card-header">
+      <section class="login-card" aria-labelledby="auth-heading">
+        <header class="auth-card-header">
           <h2 id="auth-heading">Sign in to SeatDesk</h2>
           <div class="auth-tabs" role="tablist" aria-label="Authentication mode">
             <button id="auth-tab-login" type="button" role="tab" aria-selected="true" aria-controls="login-form" tabindex="0" class="auth-tab is-active" data-auth-mode="login">Sign In</button>
             <button id="auth-tab-register" type="button" role="tab" aria-selected="false" aria-controls="register-form" tabindex="-1" class="auth-tab" data-auth-mode="register">Create Account</button>
           </div>
-        </div>
+        </header>
         <p id="auth-subtitle" class="login-subtitle">Demo: diya@mail.test · ops.manager@seatdesk.test · conductor.one@seatdesk.test (SeatDesk@2026)</p>
         <form id="login-form" class="login-page-form">
           <label class="field">
@@ -81,7 +108,7 @@
       </section>
     </section>
 
-    <section class="search-panel">
+    <section class="search-panel" aria-label="Trip search">
       <form id="search-form" class="search-form">
         <label class="field">
           <span>Origin</span>
@@ -102,12 +129,12 @@
       </div>
     </section>
 
-    <section id="trip-list" class="trip-list" aria-live="polite"></section>
+    <section id="trip-list" class="trip-list" aria-label="Available trips" aria-live="polite"></section>
 
     <nav id="trip-pagination" class="trip-pagination is-hidden" aria-label="Trip pagination"></nav>
 
     <section class="desk-studio" aria-label="SeatDesk Studio">
-      <div class="studio-header">
+      <header class="studio-header">
         <div>
           <p class="studio-eyebrow">Full API Workspace</p>
           <h2>AI Concierge, Timetable &amp; Role Desk</h2>
@@ -117,10 +144,10 @@
           <button id="tab-timetable" type="button" role="tab" aria-selected="false" aria-controls="pane-timetable" tabindex="-1" class="studio-tab" data-tab="timetable">Corridor Timetable</button>
           <button id="tab-role" type="button" role="tab" aria-selected="false" aria-controls="pane-role" tabindex="-1" class="studio-tab" data-tab="role">Role Desk</button>
         </div>
-      </div>
+      </header>
       <p id="studio-message" class="studio-message" role="status"></p>
 
-      <div id="pane-ai" class="studio-pane" role="tabpanel" aria-labelledby="tab-ai">
+      <section id="pane-ai" class="studio-pane" role="tabpanel" aria-labelledby="tab-ai">
         <div class="studio-split">
           <article class="studio-card">
             <h3>Free-Text Trip Search</h3>
@@ -155,9 +182,9 @@
             <div id="advisory-results" class="advisory-list"></div>
           </article>
         </div>
-      </div>
+      </section>
 
-      <div id="pane-timetable" class="studio-pane is-hidden" role="tabpanel" aria-labelledby="tab-timetable">
+      <section id="pane-timetable" class="studio-pane is-hidden" role="tabpanel" aria-labelledby="tab-timetable">
         <article class="studio-card">
           <h3>Merged Two-Operator Timetable</h3>
           <p class="studio-hint">Interleaves departures in <code>O(n + m)</code> time using <code>algo.merge_sorted</code> (<code>GET /routes/{id}/timetable</code>).</p>
@@ -197,20 +224,20 @@
           </form>
           <div id="timetable-results" class="timeline-list"></div>
         </article>
-      </div>
+      </section>
 
-      <div id="pane-role" class="studio-pane is-hidden" role="tabpanel" aria-labelledby="tab-role">
+      <section id="pane-role" class="studio-pane is-hidden" role="tabpanel" aria-labelledby="tab-role">
         <article class="studio-card">
-          <div class="role-header">
+          <header class="role-header">
             <div>
               <h3>Role-Aware Operations &amp; Booking Desk</h3>
               <p class="studio-hint">Inspects your JWT role via <code>GET /auth/me</code> and unlocks Passenger, Conductor, or Operator workflows.</p>
             </div>
             <button id="load-desk-btn" type="button" class="studio-btn">Load My Desk</button>
-          </div>
+          </header>
           <div id="desk-content" class="desk-content"></div>
         </article>
-      </div>
+      </section>
     </section>
   </main>
 

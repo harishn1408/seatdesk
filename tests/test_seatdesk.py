@@ -503,9 +503,16 @@ class TestSeatDesk(unittest.TestCase):
                 self.stylesheets: list[str] = []
                 self.scripts: list[str] = []
                 self.inline_attrs: list[tuple[str, str]] = []
+                self.open_elements: list[str] = []
+                self.nesting_errors: list[str] = []
 
             def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
                 attr_map = {k.lower(): (v or "") for k, v in attrs}
+                if tag not in {
+                    "area", "base", "br", "col", "embed", "hr", "img", "input",
+                    "link", "meta", "param", "source", "track", "wbr",
+                }:
+                    self.open_elements.append(tag)
                 for key in attr_map:
                     if key == "style" or key.startswith("on"):
                         self.inline_attrs.append((tag, key))
@@ -518,14 +525,41 @@ class TestSeatDesk(unittest.TestCase):
                 if tag == "script" and "src" in attr_map:
                     self.scripts.append(attr_map["src"])
 
+            def handle_endtag(self, tag: str) -> None:
+                if not self.open_elements or self.open_elements[-1] != tag:
+                    self.nesting_errors.append(f"Unexpected closing tag: </{tag}>")
+                    return
+                self.open_elements.pop()
+
         web_dir = ROOT_DIR / "web"
         index_html = (web_dir / "index.html").read_text(encoding="utf-8")
         parser = _IndexInspector()
         parser.feed(index_html)
+        self.assertEqual(parser.nesting_errors, [])
+        self.assertEqual(parser.open_elements, [])
 
         self.assertIn("Informational guidance only", index_html)
         self.assertIn('name="seatdesk-api-base"', index_html)
         self.assertIn("Mock search recognizes Bengaluru, Chennai, Hyderabad, Pune, Mumbai, and Goa", index_html)
+        self.assertIn("<title>SeatDesk | Intercity Bus Trip Search &amp; Booking Demo</title>", index_html)
+        self.assertIn('name="description"', index_html)
+        self.assertIn('rel="canonical"', index_html)
+        schema_match = re.search(
+            r'<script type="application/ld\+json">\s*(.*?)\s*</script>',
+            index_html,
+            flags=re.DOTALL,
+        )
+        self.assertIsNotNone(schema_match)
+        schema = json.loads(schema_match.group(1))
+        self.assertEqual(schema["@type"], "WebApplication")
+        self.assertEqual(schema["name"], "SeatDesk")
+        self.assertIn("demo intercity bus application", schema["description"])
+        self.assertIn('<header class="auth-card-header">', index_html)
+        self.assertIn('<header class="studio-header">', index_html)
+        self.assertIn('<section id="pane-ai"', index_html)
+        self.assertIn('aria-label="Available trips"', index_html)
+        self.assertIn('aria-label="Trip search"', index_html)
+        self.assertIn(">Please sign in</button>", index_html)
         required_ids = {
             "auth-tab-login",
             "auth-tab-register",
@@ -903,6 +937,7 @@ vm.runInContext(apiCode + "\n" + appCode, ctx);
   const initialTrips = pending.shift();
   assert(startupMe.url.endsWith("/auth/me"));
   assert(initialTrips.url.endsWith("/trips"));
+  assert.strictEqual(elementsById["logout-btn"].textContent, "Sign Out");
 
   initialTrips.resolve(200, {
     items: [{ id: 1, origin: "Bengaluru", destination: "Chennai", operator: "Highway Kings", bus_type: "AC Sleeper", departure_at: "2026-12-01 18:00:00", fare_inr: 920, seats_left: 26 }],
@@ -990,6 +1025,7 @@ vm.runInContext(apiCode + "\n" + appCode, ctx);
   await flush();
   assert.strictEqual(store.seatdesk_token, "diya-token");
   assert.strictEqual(elementsById["session-status"].textContent, "Signed in: diya@mail.test");
+  assert.strictEqual(elementsById["logout-btn"].textContent, "Sign Out");
 
   // Stale startup 401 arrives after login: must not wipe new session
   startupMe.resolve(401, { detail: "Invalid or expired token" });
@@ -1191,6 +1227,7 @@ vm.runInContext(apiCode + "\n" + appCode, ctx);
   assert.strictEqual(store.seatdesk_token, undefined);
   assert.strictEqual(elementsById["session-status"].textContent, "Not signed in");
   assert.strictEqual(elementsById["message"].textContent, "Signed out");
+  assert.strictEqual(elementsById["logout-btn"].textContent, "Please sign in");
   pendingLogin.resolve(200, { access_token: "aarav-token", token_type: "bearer" });
   await flush();
   assert.strictEqual(store.seatdesk_token, undefined);
@@ -1209,8 +1246,14 @@ vm.runInContext(apiCode + "\n" + appCode, ctx);
   await flush();
   assert.strictEqual(store.seatdesk_token, undefined);
   assert.strictEqual(elementsById["session-status"].textContent, "Not signed in");
-  assert.strictEqual(elementsById["message"].textContent, "Signed out");
+  assert.strictEqual(elementsById["message"].textContent, "Please sign in to continue");
   assert.strictEqual(elementsById["register-form"]._submitBtn.disabled, false);
+  authTabsEl.dispatch("click", { target: authRegisterTab });
+  elementsById["logout-btn"].dispatch("click");
+  assert.strictEqual(focusedElement, elementsById["email"]);
+  assert.strictEqual(elementsById["login-form"].classList.contains("is-hidden"), false);
+  assert.strictEqual(elementsById["register-form"].classList.contains("is-hidden"), true);
+  assert.strictEqual(elementsById["message"].textContent, "Please sign in to continue");
 
   function findButton(node, pred) {
     if (node.tagName === "BUTTON" && pred(node)) {

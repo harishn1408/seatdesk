@@ -100,6 +100,13 @@ function updateSessionIndicator(text) {
   if (sessionStatusEl) {
     sessionStatusEl.textContent = text;
   }
+  updateLogoutButton();
+}
+
+function updateLogoutButton() {
+  if (logoutBtn) {
+    logoutBtn.textContent = localStorage.getItem(TOKEN_KEY) ? "Sign Out" : "Please sign in";
+  }
 }
 
 function clearStoredSession() {
@@ -432,6 +439,13 @@ if (registerForm) {
 }
 
 logoutBtn.addEventListener("click", () => {
+  if (!localStorage.getItem(TOKEN_KEY)) {
+    clearStoredSession();
+    setAuthMode("login");
+    emailInput.focus();
+    setMessage("Please sign in to continue");
+    return;
+  }
   clearStoredSession();
   setMessage("Signed out");
 });
@@ -1137,6 +1151,7 @@ deskContentEl.addEventListener("click", event => {
 
 function syncSessionStatusOnLoad() {
   const token = localStorage.getItem(TOKEN_KEY);
+  updateLogoutButton();
   if (!token) {
     updateSessionIndicator("Not signed in");
     return;
