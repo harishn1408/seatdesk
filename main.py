@@ -358,6 +358,11 @@ def _search_future_trips(
     return total, items
 
 
+@app.get("/")
+def root() -> dict[str, str]:
+    return {"service": "SeatDesk API", "docs": "/docs", "health": "/health"}
+
+
 @app.get("/health")
 def health() -> dict[str, str]:
     return {"status": "ok"}

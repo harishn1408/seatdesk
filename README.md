@@ -90,6 +90,7 @@ Every interaction across the desk flows through a strict HTTP contract where rol
 
 | Method & Path | Role | Success | Failure cases |
 | --- | --- | --- | --- |
+| `GET /` | anyone | `200` service index (`service`, `docs`, `health`) | — |
 | `GET /health` | anyone | `200` `{"status": "ok"}` | — |
 | `POST /auth/register` | anyone | `201` `{"access_token", "token_type"}` | `400` email exists; `422` missing field or password `< 8` chars / `> 72` bytes |
 | `POST /auth/login` | anyone | `200` `{"access_token", "token_type"}` | `401` `Wrong email or password`; `422` missing or invalid email |
