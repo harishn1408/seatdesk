@@ -41,6 +41,12 @@
         <span class="brand-name">SeatDesk</span>
         <span class="brand-tag">Corridor Operations Desk</span>
       </div>
+      <nav class="primary-nav" aria-label="Primary navigation">
+        <a href="#search-panel" aria-current="location">Trips</a>
+        <a href="#pane-ai" data-studio-tab="ai">AI / Policy</a>
+        <a href="#pane-timetable" data-studio-tab="timetable">Timetable</a>
+        <a id="role-nav-link" class="role-destination" href="#pane-role" hidden>My Bookings</a>
+      </nav>
       <div class="nav-meta">
         <span class="nav-pill">10 Active Corridors · Fixed Demo Clock</span>
         <span id="session-status" class="nav-pill">Not signed in</span>
@@ -53,10 +59,16 @@
     <section class="desk-hero">
       <div class="hero-banner">
         <div class="showcase-glow"></div>
+        <div class="route-motif" aria-hidden="true">
+          <span class="route-line"></span>
+          <span class="route-node route-node-start"></span>
+          <span class="route-node route-node-mid"></span>
+          <span class="route-node route-node-end"></span>
+        </div>
         <div class="hero-copy">
           <p class="hero-eyebrow">Intercity Operations Pilot</p>
-          <h1>Search intercity bus trips and manage seat bookings.</h1>
-          <p class="hero-sub">Search active departures across Bengaluru, Chennai, Hyderabad, Pune, Mumbai, and Goa using the deterministic demo clock (2026-12-01 09:00) with operator-triggered release for holds older than 15 minutes.</p>
+          <h1>Search trips. Coordinate bookings.</h1>
+          <p class="hero-sub">Explore departures, compare operator timetables, and manage seat bookings across six cities. The fixed demo clock is 2026-12-01 09:00; operators release holds older than 15 minutes.</p>
         </div>
         <div class="hero-meta">
           <div class="hero-stat">
@@ -70,15 +82,22 @@
         </div>
       </div>
 
-      <section class="login-card" aria-labelledby="auth-heading">
+      <section id="login-card" class="login-card" aria-labelledby="auth-heading">
         <header class="auth-card-header">
-          <h2 id="auth-heading">Sign in to SeatDesk</h2>
+          <div class="auth-heading-group">
+            <h2 id="auth-heading">Sign in to SeatDesk</h2>
+            <p id="auth-error" class="auth-error is-hidden" role="alert" aria-live="assertive"></p>
+          </div>
           <div class="auth-tabs" role="tablist" aria-label="Authentication mode">
             <button id="auth-tab-login" type="button" role="tab" aria-selected="true" aria-controls="login-form" tabindex="0" class="auth-tab is-active" data-auth-mode="login">Sign In</button>
             <button id="auth-tab-register" type="button" role="tab" aria-selected="false" aria-controls="register-form" tabindex="-1" class="auth-tab" data-auth-mode="register">Create Account</button>
           </div>
         </header>
         <p id="auth-subtitle" class="login-subtitle">Demo: diya@mail.test · ops.manager@seatdesk.test · conductor.one@seatdesk.test (SeatDesk@2026)</p>
+        <details id="demo-help" class="demo-help-mobile">
+          <summary>Demo sign-in credentials</summary>
+          <p>Passenger: <code>diya@mail.test</code><br>Operator: <code>ops.manager@seatdesk.test</code><br>Conductor: <code>conductor.one@seatdesk.test</code><br>Shared password: <code>SeatDesk@2026</code></p>
+        </details>
         <form id="login-form" class="login-page-form">
           <label class="field">
             <span>Email address</span>
@@ -108,7 +127,7 @@
       </section>
     </section>
 
-    <section class="search-panel" aria-label="Trip search">
+    <section id="search-panel" class="search-panel" aria-label="Trip search">
       <form id="search-form" class="search-form">
         <label class="field">
           <span>Origin</span>
