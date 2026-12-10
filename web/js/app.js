@@ -641,34 +641,48 @@ aiResultsEl.addEventListener("click", event => {
 
 function runAdvisorySearch(queryText) {
   const requestSeq = ++advisorySearchSeq;
+  advisoryResultsEl.setAttribute("aria-busy", "true");
+  advisoryResultsEl.replaceChildren();
+
+  const loading = document.createElement("p");
+  loading.className = "advisory-state";
+  loading.setAttribute("role", "status");
+  loading.textContent = "Searching policy guidance…";
+  advisoryResultsEl.appendChild(loading);
+
   searchAdvisories(queryText, 3)
     .then(res => {
       if (requestSeq !== advisorySearchSeq) {
         return;
       }
       advisoryResultsEl.replaceChildren();
+      advisoryResultsEl.setAttribute("aria-busy", "false");
       if (res.status !== 200 || !Array.isArray(res.data)) {
         showStudioDetail(res.data, "Policy search error");
         return;
       }
-      for (const hit of res.data) {
+      if (res.data.length === 0) {
+        const empty = document.createElement("p");
+        empty.className = "advisory-state";
+        empty.setAttribute("role", "status");
+        empty.textContent = "No matching policy guidance found.";
+        advisoryResultsEl.appendChild(empty);
+        setStudioMessage("No policy advisories found");
+        return;
+      }
+      for (const [index, hit] of res.data.entries()) {
         const item = document.createElement("article");
         item.className = "advisory-hit";
 
+        const rank = document.createElement("span");
+        rank.className = "advisory-rank";
+        rank.textContent = index === 0 ? "Top match" : `Match ${index + 1}`;
+
         const title = document.createElement("h4");
-        title.textContent = `#${hit.id} · ${hit.title}`;
+        title.textContent = hit.title;
 
-        const score = document.createElement("p");
-        score.textContent = `Cosine similarity: ${hit.score.toFixed(4)}`;
-
-        const meter = document.createElement("progress");
-        meter.className = "score-meter";
-        meter.max = 1;
-        meter.value = hit.score;
-
+        item.appendChild(rank);
         item.appendChild(title);
-        item.appendChild(score);
-        item.appendChild(meter);
         advisoryResultsEl.appendChild(item);
       }
       setStudioMessage(`Top ${res.data.length} advisories ranked`);
@@ -677,6 +691,8 @@ function runAdvisorySearch(queryText) {
       if (requestSeq !== advisorySearchSeq) {
         return;
       }
+      advisoryResultsEl.replaceChildren();
+      advisoryResultsEl.setAttribute("aria-busy", "false");
       reportStudioOffline();
     });
 }

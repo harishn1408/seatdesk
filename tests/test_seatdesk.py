@@ -602,8 +602,14 @@ class TestSeatDesk(unittest.TestCase):
 
         api_js = (web_dir / "js" / "api.js").read_text(encoding="utf-8")
         app_js = (web_dir / "js" / "app.js").read_text(encoding="utf-8")
+        css_text = (web_dir / "css" / "style.css").read_text(encoding="utf-8")
         combined_js = f"{api_js}\n{app_js}"
         self.assertNotIn("innerHTML", combined_js)
+        self.assertNotIn("Cosine similarity", combined_js)
+        self.assertNotIn("score-meter", combined_js)
+        self.assertNotIn("score-meter", css_text)
+        self.assertIn("Top match", app_js)
+        self.assertIn("Match ${index + 1}", app_js)
         self.assertIn("http://127.0.0.1:8000", api_js)
         self.assertIn('meta[name="seatdesk-api-base"]', api_js)
         self.assertIn("page=", api_js)
@@ -1097,8 +1103,9 @@ vm.runInContext(apiCode + "\n" + appCode, ctx);
   await flush();
   slowAdv.resolve(200, [{ id: 1, title: "Cancellation and refund policy", score: 0.40 }]);
   await flush();
-  assert(textTree(elementsById["advisory-results"]).includes("#7"));
-  assert(!textTree(elementsById["advisory-results"]).includes("#1"));
+  assert(textTree(elementsById["advisory-results"]).includes("Top match"));
+  assert(textTree(elementsById["advisory-results"]).includes("Child fares"));
+  assert(!textTree(elementsById["advisory-results"]).includes("Cancellation and refund policy"));
 
   elementsById["timetable-form"].dispatch("submit");
   const slowTt = pending.shift();
