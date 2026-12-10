@@ -41,13 +41,12 @@ body {
 }
 
 .navbar {
-  max-width: 1160px;
+  max-width: 1440px;
   margin: 0 auto;
-  display: flex;
-  justify-content: space-between;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   gap: 0.9rem;
-  flex-wrap: wrap;
 }
 
 .brand {
@@ -85,7 +84,7 @@ body {
   display: flex;
   align-items: center;
   gap: 0.2rem;
-  flex: 1 1 auto;
+  min-width: 0;
   justify-content: center;
 }
 
@@ -128,7 +127,8 @@ body {
   display: flex;
   align-items: center;
   gap: 0.6rem;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  min-width: 0;
 }
 
 .nav-pill {
@@ -156,6 +156,25 @@ body {
 .nav-logout-btn:hover {
   background-color: rgba(0, 0, 0, 0.06);
   transform: translateY(-1px);
+}
+
+@media (max-width: 1280px) and (min-width: 641px) {
+  .navbar {
+    max-width: 1160px;
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .primary-nav {
+    justify-content: flex-end;
+  }
+
+  .nav-meta {
+    grid-column: 1 / -1;
+    justify-self: end;
+    max-width: 100%;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
 }
 
 .container {
@@ -1388,11 +1407,15 @@ button,
   }
 
   .navbar {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.55rem;
     padding: 0.6rem 0.9rem;
   }
 
   .primary-nav {
-    order: 3;
+    order: 1;
     width: 100%;
     justify-content: flex-start;
     overflow-x: auto;
@@ -1410,8 +1433,31 @@ button,
   }
 
   .nav-meta {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    order: 2;
     width: 100%;
-    justify-content: space-between;
+    justify-content: initial;
+    gap: 0.45rem;
+  }
+
+  .nav-meta > .nav-pill:first-child {
+    grid-column: 1;
+    grid-row: 1;
+    min-width: 0;
+  }
+
+  #session-status {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .nav-logout-btn {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: end;
   }
 
   .login-subtitle {
