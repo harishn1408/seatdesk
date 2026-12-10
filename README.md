@@ -71,9 +71,9 @@ For a deployed browser client, set `CORS_ORIGINS` to its exact origin(s) and upd
 
 For any shared or deployed instance, set `SEATDESK_ENV=production` and configure a private random `JWT_SECRET` of at least 32 UTF-8 bytes. Local SQLite development permits a known fallback signing secret when none is configured; do not use that fallback outside the local demo.
 
-### Switching to optional hosted PostgreSQL or Gemini
+### Hosted PostgreSQL or optional Gemini
 
-- **PostgreSQL**: Set `DATABASE_URL=postgresql+psycopg://<user>:<password>@<host>:5432/<db>` (with `psycopg[binary]` or `psycopg2-binary` installed); for any shared or production run (`SEATDESK_ENV=production`), replace `.env.example`'s `JWT_SECRET` with a private random secret of at least 32 UTF-8 bytes (empty/short secrets are rejected, and production mode rejects the example dev secret with `RuntimeError`). Because seeded rows insert explicit primary-key `id` values, PostgreSQL identity sequences must be synced after seeding; `load_seed.py` executes `SELECT setval(pg_get_serial_sequence('<table>', 'id'), COALESCE((SELECT MAX(id) FROM <table>), 1))` for all five tables automatically when `engine.dialect.name == "postgresql"`.
+- **PostgreSQL**: The Psycopg 3 binary driver is installed from `requirements.txt`. Set `DATABASE_URL=postgresql+psycopg://<user>:<password>@<host>:5432/<db>`; for any shared or production run (`SEATDESK_ENV=production`), replace `.env.example`'s `JWT_SECRET` with a private random secret of at least 32 UTF-8 bytes (empty/short secrets are rejected, and production mode rejects the example dev secret with `RuntimeError`). Because seeded rows insert explicit primary-key `id` values, PostgreSQL identity sequences must be synced after seeding; `load_seed.py` executes `SELECT setval(pg_get_serial_sequence('<table>', 'id'), COALESCE((SELECT MAX(id) FROM <table>), 1))` for all five tables automatically when `engine.dialect.name == "postgresql"`.
 - **Gemini**: Install `google-genai`, set `LLM_MODE=gemini`, and set `GEMINI_API_KEY` in `.env` (never commit `.env`).
 
 In the default mock mode, `extract_trip_query` delegates directly to `mock_llm.mock_parse_trip_request` (recognizing Bengaluru, Chennai, Hyderabad, Pune, Mumbai, and Goa) and validates the result against `TripQuery`, returning `502` when nothing matches or a `... to ...` route has no supported city.
