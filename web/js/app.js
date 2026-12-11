@@ -282,13 +282,13 @@ function focusLogin() {
   emailInput.focus();
 }
 
-function clearStoredSession(preserveBusyButton = null) {
+function clearStoredSession() {
   sessionSeq += 1;
   sessionVerificationSeq += 1;
   roleDeskSeq += 1;
   releaseTripSearchButton();
   releaseRoleDeskButton();
-  releaseAllBusyButtons(preserveBusyButton);
+  releaseAllBusyButtons();
   localStorage.removeItem(TOKEN_KEY);
   updateRoleNavigation(null);
   setAuthCardVisible(true);
@@ -345,7 +345,7 @@ function reportStudioOffline() {
 }
 
 function canShowBookingActions() {
-  return !localStorage.getItem(TOKEN_KEY) || verifiedRole === "passenger";
+  return !localStorage.getItem(TOKEN_KEY) || !verifiedRole || verifiedRole === "passenger";
 }
 
 function renderCachedResults() {
@@ -594,25 +594,19 @@ loginForm.addEventListener("submit", event => {
         return;
       }
       if (result.status === 200 && result.data.access_token) {
-        clearStoredSession(submitBtn);
+        clearStoredSession();
         localStorage.setItem(TOKEN_KEY, result.data.access_token);
-        updateLogoutButton();
-        renderCachedResults();
-        updateSessionIndicator("Verifying sign in…");
-        return verifySession(result.data.access_token, sessionSeq, `Logged in as ${email}`);
-      } else if (result.status === 401) {
-        setAuthError("Try again. Username or password is incorrect.");
-      } else if (result.status >= 500) {
-        setAuthError("Sign-in is temporarily unavailable. Please try again.");
+        updateSessionIndicator(`Signed in: ${email}`);
+        setMessage(`Logged in as ${email}`);
       } else {
-        setAuthError(extractDetail(result.data, "Sign-in failed"));
+        setMessage(extractDetail(result.data, "Login failed"));
       }
     })
     .catch(() => {
       if (submitSessionSeq !== sessionSeq) {
         return;
       }
-      setAuthError("Could not reach SeatDesk. Check your connection and try again.");
+      setMessage("Could not reach SeatDesk");
     })
     .finally(() => {
       finishButtonBusy(submitBtn, busyRequestSeq);
@@ -640,13 +634,11 @@ if (registerForm) {
           return;
         }
         if (result.status === 201 && result.data.access_token) {
-          clearStoredSession(submitBtn);
+          clearStoredSession();
           localStorage.setItem(TOKEN_KEY, result.data.access_token);
-          updateLogoutButton();
-          renderCachedResults();
-          updateSessionIndicator("Verifying account…");
+          updateSessionIndicator(`Signed in: ${email} (passenger)`);
+          setMessage(`Registered and signed in as ${email}`);
           registerForm.reset();
-          return verifySession(result.data.access_token, sessionSeq, `Registered and signed in as ${email}`);
         } else {
           setMessage(extractDetail(result.data, "Registration failed"));
         }
@@ -1524,7 +1516,7 @@ deskContentEl.addEventListener("click", event => {
   }
 });
 
-function verifySession(token, expectedSessionSeq, successMessage = "") {
+function verifySession(token, expectedSessionSeq) {
   const verificationSeq = ++sessionVerificationSeq;
   return fetchMe(token)
     .then(res => {
@@ -1548,9 +1540,6 @@ function verifySession(token, expectedSessionSeq, successMessage = "") {
         }
         activateStudioTab("role");
         loadRoleDesk(false, 1, true, null, res.data);
-        if (successMessage) {
-          setMessage(successMessage);
-        }
       } else if (res.status === 401) {
         clearStoredSession();
         setAuthError("Your session expired. Please sign in again.");

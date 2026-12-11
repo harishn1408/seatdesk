@@ -650,7 +650,7 @@ class TestSeatDesk(unittest.TestCase):
         for dom_api in ("document.createElement", "appendChild", "textContent", "data-trip-id", "data-trip-page", "book-btn"):
             self.assertIn(dom_api, app_js)
         reg_handler = app_js.split("registerForm.addEventListener", 1)[1].split("logoutBtn.addEventListener", 1)[0]
-        self.assertLess(reg_handler.index("clearStoredSession(submitBtn);"), reg_handler.index("localStorage.setItem(TOKEN_KEY"))
+        self.assertLess(reg_handler.index("clearStoredSession();"), reg_handler.index("localStorage.setItem(TOKEN_KEY"))
         self.assertLess(reg_handler.index("result.status === 201"), reg_handler.index("localStorage.setItem(TOKEN_KEY"))
         fetch_trips_fn = api_js.split("function fetchTrips", 1)[1].split("}", 1)[0]
         self.assertRegex(
@@ -895,9 +895,6 @@ studioTabsEl.appendChild(studioRoleTab);
 
 const pending = [];
 const requestLog = [];
-let autoVerifyUser = null;
-let autoDeskResponses = [];
-let deferAutoDeskResponses = false;
 function deferFetch(url, options) {
   let resolvePromise;
   let rejectPromise;
@@ -910,20 +907,6 @@ function deferFetch(url, options) {
     options,
     promise,
     resolve(status, data) {
-      if ((url.endsWith("/auth/login") && status === 200) || (url.endsWith("/auth/register") && status === 201)) {
-        const requestBody = JSON.parse(options.body);
-        const email = requestBody.email;
-        const role = email === "ops.manager@seatdesk.test"
-          ? "operator"
-          : email === "conductor.one@seatdesk.test" ? "conductor" : "passenger";
-        autoVerifyUser = {
-          id: 8,
-          email,
-          full_name: requestBody.full_name || (role === "operator" ? "Ops Manager" : role === "conductor" ? "Conductor One" : "Test Passenger"),
-          role,
-          offline: email === "offline-check@mail.test",
-        };
-      }
       resolvePromise({
         status,
         json: () => Promise.resolve(data),
@@ -934,45 +917,6 @@ function deferFetch(url, options) {
       rejectPromise(err);
     },
   };
-  const requestPath = url.split("?")[0];
-  const autoResponseIndex = autoDeskResponses.findIndex(endpoint => requestPath.endsWith(endpoint));
-  if (autoResponseIndex >= 0) {
-    const [endpoint] = autoDeskResponses.splice(autoResponseIndex, 1);
-    const data = endpoint === "/operator/summary"
-      ? {
-          revenue_inr: 990,
-          bookings_by_status: { confirmed: 2, held: 1 },
-          busiest_route: "Pune to Goa",
-          busiest_route_seats: 3,
-        }
-      : {
-          items: [{ id: endpoint === "/bookings" ? 610 : 0, trip_id: 42, seats: 1, amount_inr: 620, status: "held" }],
-          total: 1,
-          page: 1,
-          limit: 20,
-        };
-    if (deferAutoDeskResponses) {
-      pending.push(entry);
-    } else {
-      Promise.resolve().then(() => entry.resolve(200, data));
-    }
-    return entry;
-  }
-  if (url.endsWith("/auth/me") && autoVerifyUser) {
-    const user = autoVerifyUser;
-    autoVerifyUser = null;
-    Promise.resolve().then(() => {
-      if (user.offline) {
-        entry.reject(new Error("offline"));
-        return;
-      }
-      autoDeskResponses = user.role === "operator"
-        ? ["/operator/summary", "/bookings"]
-        : user.role === "passenger" ? ["/bookings"] : [];
-      entry.resolve(200, user);
-    });
-    return entry;
-  }
   pending.push(entry);
   return entry;
 }
@@ -1179,19 +1123,19 @@ vm.runInContext(apiCode + "\n" + appCode, ctx);
   assert(textTree(elementsById["trip-list"]).includes("Goa to Mumbai"));
   assert(!textTree(elementsById["trip-list"]).includes("Pune to Goa"));
 
-  // 2. Login preserves session on 401/network failure; stale startup /auth/me ignored
+  // 2. Login stores the session without extra verification; stale startup /auth/me ignored
   elementsById["email"].value = "offline-check@mail.test";
   elementsById["password"].value = "SeatDesk@2026";
   elementsById["login-form"].dispatch("submit");
   pending.shift().resolve(200, { access_token: "offline-token", token_type: "bearer" });
   await flush();
   assert.strictEqual(store.seatdesk_token, "offline-token");
+  assert.strictEqual(elementsById["session-status"].textContent, "Signed in: offline-check@mail.test");
+  assert.strictEqual(elementsById["message"].textContent, "Logged in as offline-check@mail.test");
   assert.strictEqual(elementsById["login-card"].classList.contains("is-hidden"), false);
   assert.strictEqual(elementsById["role-nav-link"].hasAttribute("hidden"), true);
-  assert(elementsById["auth-error"].textContent.includes("Could not verify your session"));
-  assert.strictEqual(findButton(elementsById["trip-list"], b => b.classList.contains("book-btn")), null);
+  assert.strictEqual(pending.length, 0);
   assert.strictEqual(elementsById["login-form"]._submitBtn.disabled, false);
-  assert.strictEqual(elementsById["login-form"]._submitBtn.hasAttribute("aria-busy"), false);
   assert.strictEqual(elementsById["login-form"]._submitBtn.hasAttribute("aria-busy"), false);
 
   elementsById["email"].value = "diya@mail.test";
@@ -1202,33 +1146,21 @@ vm.runInContext(apiCode + "\n" + appCode, ctx);
   loginOk.resolve(200, { access_token: "diya-token", token_type: "bearer" });
   await flush();
   assert.strictEqual(store.seatdesk_token, "diya-token");
-  assert.strictEqual(elementsById["session-status"].textContent, "Signed in: diya@mail.test (passenger)");
-  assert.strictEqual(elementsById["login-card"].classList.contains("is-hidden"), true);
-  assert.strictEqual(deskHeroEl.classList.contains("is-authenticated"), true);
-  assert.strictEqual(elementsById["role-nav-link"].textContent, "My Bookings");
-  assert.strictEqual(elementsById["role-nav-link"].hasAttribute("hidden"), false);
-  assert.strictEqual(elementsById["role-nav-link"].getAttribute("aria-current"), "location");
-  assert.strictEqual(elementsById["load-desk-btn"].textContent, "Refresh My Desk");
-  assert(textTree(elementsById["desk-content"]).includes("#610"));
-  assert.deepStrictEqual(loggedPathsSince(passengerLoginStart), [
-    "/auth/login",
-    "/auth/me",
-    "/bookings?page=1&limit=20",
-  ]);
-  const passengerBookButton = findButton(elementsById["trip-list"], b => b.classList.contains("book-btn"));
-  assert(passengerBookButton);
-  elementsById["role-nav-link"].dispatch("click");
-  assert.strictEqual(studioRoleTab.getAttribute("aria-selected"), "true");
-  assert.strictEqual(elementsById["pane-role"].classList.contains("is-hidden"), false);
+  assert.strictEqual(elementsById["session-status"].textContent, "Signed in: diya@mail.test");
+  assert.strictEqual(elementsById["message"].textContent, "Logged in as diya@mail.test");
+  assert.strictEqual(elementsById["login-card"].classList.contains("is-hidden"), false);
+  assert.strictEqual(elementsById["role-nav-link"].hasAttribute("hidden"), true);
+  assert.strictEqual(elementsById["load-desk-btn"].textContent, "Load My Desk");
+  assert.deepStrictEqual(loggedPathsSince(passengerLoginStart), ["/auth/login"]);
+  assert(findButton(elementsById["trip-list"], b => b.classList.contains("book-btn")));
   assert.strictEqual(elementsById["logout-btn"].textContent, "Sign Out");
 
   // A stale successful startup verification must not load a previous user's desk
   startupMe.resolve(200, { id: 1, email: "old.operator@seatdesk.test", full_name: "Old Operator", role: "operator" });
   await flush();
   assert.strictEqual(store.seatdesk_token, "diya-token");
-  assert.strictEqual(elementsById["session-status"].textContent, "Signed in: diya@mail.test (passenger)");
-  assert(textTree(elementsById["desk-content"]).includes("#610"));
-  assert(!textTree(elementsById["desk-content"]).includes("Old Operator"));
+  assert.strictEqual(elementsById["session-status"].textContent, "Signed in: diya@mail.test");
+  assert.strictEqual(elementsById["desk-content"].children.length, 0);
   assert.strictEqual(pending.length, 0);
 
   // Load Role Desk (passenger page 1) before failed login test
@@ -1260,8 +1192,7 @@ vm.runInContext(apiCode + "\n" + appCode, ctx);
   assert.strictEqual(elementsById["login-form"]._submitBtn.hasAttribute("aria-busy"), false);
   assert.strictEqual(store.seatdesk_token, "diya-token");
   assert.strictEqual(elementsById["session-status"].textContent, "Signed in: diya@mail.test (passenger)");
-  assert.strictEqual(elementsById["auth-error"].textContent, "Try again. Username or password is incorrect.");
-  assert.strictEqual(elementsById["message"].textContent, "Logged in as diya@mail.test");
+  assert.strictEqual(elementsById["message"].textContent, "Wrong email or password");
   assert(textTree(elementsById["desk-content"]).includes("#10"));
 
   elementsById["email"].value = "unknown@mail.test";
@@ -1269,15 +1200,14 @@ vm.runInContext(apiCode + "\n" + appCode, ctx);
   elementsById["login-form"].dispatch("submit");
   pending.shift().resolve(401, { detail: "Wrong email or password" });
   await flush();
-  assert.strictEqual(elementsById["auth-error"].textContent, "Try again. Username or password is incorrect.");
+  assert.strictEqual(elementsById["message"].textContent, "Wrong email or password");
   assert.strictEqual(store.seatdesk_token, "diya-token");
 
   elementsById["login-form"].dispatch("submit");
   pending.shift().reject(new Error("offline"));
   await flush();
   assert.strictEqual(store.seatdesk_token, "diya-token");
-  assert(elementsById["auth-error"].textContent.includes("Could not reach SeatDesk"));
-  assert.strictEqual(elementsById["message"].textContent, "Logged in as diya@mail.test");
+  assert.strictEqual(elementsById["message"].textContent, "Could not reach SeatDesk");
   assert(textTree(elementsById["desk-content"]).includes("#10"));
 
   // 3. Stale AI search, advisory search, timetable, and Role Desk pagination failure/races
@@ -1395,21 +1325,20 @@ vm.runInContext(apiCode + "\n" + appCode, ctx);
   assert(textTree(elementsById["desk-content"]).includes("#101"));
   assert(!textTree(elementsById["desk-content"]).includes("#202"));
 
-  // A verified conductor login auto-loads the conductor form without booking requests
+  // Signing in as conductor or operator stores the session without fetching role data
   elementsById["email"].value = "conductor.one@seatdesk.test";
   elementsById["password"].value = "SeatDesk@2026";
   const conductorLoginStart = requestLog.length;
   elementsById["login-form"].dispatch("submit");
   pending.shift().resolve(200, { access_token: "conductor-token", token_type: "bearer" });
   await flush();
-  assert.strictEqual(elementsById["conductor-booking-id"].getAttribute("aria-label"), "Booking ID");
-  assert.strictEqual(elementsById["role-nav-link"].textContent, "Boarding Desk");
-  assert.strictEqual(elementsById["role-nav-link"].getAttribute("aria-current"), "location");
-  assert.strictEqual(elementsById["load-desk-btn"].textContent, "Refresh My Desk");
-  assert.deepStrictEqual(loggedPathsSince(conductorLoginStart), ["/auth/login", "/auth/me"]);
-  assert.strictEqual(elementsById["login-card"].classList.contains("is-hidden"), true);
-  assert.strictEqual(findButton(elementsById["trip-list"], b => b.classList.contains("book-btn")), null);
-  assert.strictEqual(findButton(elementsById["ai-results"], b => b.classList.contains("ai-book-btn")), null);
+  assert.strictEqual(store.seatdesk_token, "conductor-token");
+  assert.strictEqual(elementsById["session-status"].textContent, "Signed in: conductor.one@seatdesk.test");
+  assert.strictEqual(elementsById["role-nav-link"].hasAttribute("hidden"), true);
+  assert.strictEqual(elementsById["login-card"].classList.contains("is-hidden"), false);
+  assert.strictEqual(elementsById["desk-content"].children.length, 0);
+  assert.deepStrictEqual(loggedPathsSince(conductorLoginStart), ["/auth/login"]);
+  assert.strictEqual(pending.length, 0);
 
   elementsById["email"].value = "ops.manager@seatdesk.test";
   elementsById["password"].value = "SeatDesk@2026";
@@ -1418,19 +1347,12 @@ vm.runInContext(apiCode + "\n" + appCode, ctx);
   pending.shift().resolve(200, { access_token: "ops-token", token_type: "bearer" });
   await flush();
   assert.strictEqual(store.seatdesk_token, "ops-token");
-  assert.strictEqual(elementsById["session-status"].textContent, "Signed in: ops.manager@seatdesk.test (operator)");
-  assert.strictEqual(elementsById["role-nav-link"].textContent, "Operations");
-  assert.strictEqual(elementsById["role-nav-link"].getAttribute("aria-current"), "location");
-  assert.strictEqual(elementsById["load-desk-btn"].textContent, "Refresh My Desk");
-  assert.deepStrictEqual(loggedPathsSince(operatorLoginStart), [
-    "/auth/login",
-    "/auth/me",
-    "/operator/summary",
-    "/bookings?page=1&limit=20",
-  ]);
-  assert.strictEqual(findButton(elementsById["trip-list"], b => b.classList.contains("book-btn")), null);
-  assert(textTree(elementsById["desk-content"]).includes("INR 990"));
-  assert(textTree(elementsById["desk-content"]).includes("#610"));
+  assert.strictEqual(elementsById["session-status"].textContent, "Signed in: ops.manager@seatdesk.test");
+  assert.strictEqual(elementsById["role-nav-link"].hasAttribute("hidden"), true);
+  assert.strictEqual(elementsById["load-desk-btn"].textContent, "Load My Desk");
+  assert.strictEqual(elementsById["desk-content"].children.length, 0);
+  assert.deepStrictEqual(loggedPathsSince(operatorLoginStart), ["/auth/login"]);
+  assert.strictEqual(pending.length, 0);
 
   // Operator Role Desk retains current desk on HTTP 500 from summary or bookings
   const opsUser = { id: 1, email: "ops.manager@seatdesk.test", full_name: "Ops Manager", role: "operator" };
@@ -1504,7 +1426,6 @@ vm.runInContext(apiCode + "\n" + appCode, ctx);
   assert.strictEqual(deskHeroEl.classList.contains("is-authenticated"), false);
   assert.strictEqual(elementsById["role-nav-link"].hasAttribute("hidden"), true);
   assert.strictEqual(elementsById["role-nav-link"].hasAttribute("aria-current"), false);
-  assert.strictEqual(tripsNavLink.getAttribute("aria-current"), "location");
   assert.strictEqual(elementsById["session-status"].textContent, "Not signed in");
   assert.strictEqual(elementsById["message"].textContent, "Signed out");
   assert.strictEqual(elementsById["logout-btn"].textContent, "Please sign in");
@@ -1601,7 +1522,7 @@ vm.runInContext(apiCode + "\n" + appCode, ctx);
   delayedTripBook.resolve(401, { detail: "Invalid or expired token" });
   await flush();
   assert.strictEqual(store.seatdesk_token, "token-b");
-  assert.strictEqual(elementsById["session-status"].textContent, "Signed in: userb@mail.test (passenger)");
+  assert.strictEqual(elementsById["session-status"].textContent, "Signed in: userb@mail.test");
   assert.strictEqual(elementsById["message"].textContent, "Logged in as userb@mail.test");
   assert.strictEqual(tripBookBtn.disabled, false);
   assert.strictEqual(tripBookBtn.hasAttribute("aria-busy"), false);
@@ -1639,7 +1560,7 @@ vm.runInContext(apiCode + "\n" + appCode, ctx);
   delayedAi401.resolve(401, { detail: "Invalid or expired token" });
   await flush();
   assert.strictEqual(store.seatdesk_token, "token-c");
-  assert.strictEqual(elementsById["session-status"].textContent, "Signed in: userc@mail.test (passenger)");
+  assert.strictEqual(elementsById["session-status"].textContent, "Signed in: userc@mail.test");
   assert.strictEqual(aiActionBtn.disabled, false);
   assert.strictEqual(aiActionBtn.hasAttribute("aria-busy"), false);
 
@@ -1762,17 +1683,21 @@ vm.runInContext(apiCode + "\n" + appCode, ctx);
   elementsById["register-form"].dispatch("submit");
   pending.pop().resolve(201, { access_token: "token-kiran", token_type: "bearer" });
   await flush();
-  pending.shift().resolve(200, paxUser);
-  await flush();
   assert.strictEqual(store.seatdesk_token, "token-kiran");
+  assert.strictEqual(elementsById["session-status"].textContent, "Signed in: kiran@mail.test (passenger)");
+  assert.strictEqual(elementsById["message"].textContent, "Registered and signed in as kiran@mail.test");
   assert.strictEqual(elementsById["desk-content"].hasAttribute("aria-busy"), false);
-  assert(textTree(elementsById["desk-content"]).includes("Kiran Sen (passenger)"));
-  assert(textTree(elementsById["desk-content"]).includes("#610"));
-  assert.deepStrictEqual(loggedPathsSince(registrationStart), [
-    "/auth/register",
-    "/auth/me",
-    "/bookings?page=1&limit=20",
-  ]);
+  assert.strictEqual(elementsById["desk-content"].children.length, 0);
+  assert.deepStrictEqual(loggedPathsSince(registrationStart), ["/auth/register"]);
+  assert.strictEqual(pending.length, 1);
+  pending.shift().resolve(200, {
+    items: [{ id: 902, trip_id: 42, seats: 1, amount_inr: 620, status: "confirmed" }],
+    total: 25,
+    page: 2,
+    limit: 20,
+  });
+  await flush();
+  assert.strictEqual(elementsById["desk-content"].children.length, 0);
 
   // An expired session from a protected action clears the token and focuses login
   elementsById["load-desk-btn"].dispatch("click");
@@ -1821,51 +1746,25 @@ vm.runInContext(apiCode + "\n" + appCode, ctx);
   assert(textTree(elementsById["desk-content"]).includes("INR 1200"));
   assert(textTree(elementsById["desk-content"]).includes("#920"));
 
-  // Auto-loaded operator responses from a prior session cannot overwrite a newer passenger desk
+  // Signing in again clears the prior desk without loading role data
   const raceStart = requestLog.length;
-  deferAutoDeskResponses = true;
   elementsById["email"].value = "ops.manager@seatdesk.test";
   elementsById["password"].value = "SeatDesk@2026";
   elementsById["login-form"].dispatch("submit");
   pending.pop().resolve(200, { access_token: "racing-operator-token", token_type: "bearer" });
   await flush();
-  assert.strictEqual(pending.length, 2);
-  const raceRequests = loggedPathsSince(raceStart);
-  assert.deepStrictEqual(raceRequests, [
-    "/auth/login",
-    "/auth/me",
-    "/operator/summary",
-    "/bookings?page=1&limit=20",
-  ]);
-  deferAutoDeskResponses = false;
+  assert.strictEqual(store.seatdesk_token, "racing-operator-token");
+  assert.strictEqual(elementsById["session-status"].textContent, "Signed in: ops.manager@seatdesk.test");
+  assert.strictEqual(elementsById["desk-content"].children.length, 0);
+  assert.deepStrictEqual(loggedPathsSince(raceStart), ["/auth/login"]);
 
   elementsById["email"].value = "diya@mail.test";
   elementsById["password"].value = "SeatDesk@2026";
   elementsById["login-form"].dispatch("submit");
   pending.pop().resolve(200, { access_token: "racing-passenger-token", token_type: "bearer" });
   await flush();
-  assert.strictEqual(elementsById["session-status"].textContent, "Signed in: diya@mail.test (passenger)");
-  assert(textTree(elementsById["desk-content"]).includes("#610"));
-  const staleOperatorSummary = pending.shift();
-  const staleOperatorBookings = pending.shift();
-  staleOperatorSummary.resolve(200, {
-    revenue_inr: 88_888,
-    bookings_by_status: { confirmed: 8, held: 8 },
-    busiest_route: "Stale Route",
-    busiest_route_seats: 8,
-  });
-  staleOperatorBookings.resolve(200, {
-    items: [{ id: 888, trip_id: 42, seats: 1, amount_inr: 620, status: "confirmed" }],
-    total: 1,
-    page: 1,
-    limit: 20,
-  });
-  await flush();
-  assert.strictEqual(elementsById["session-status"].textContent, "Signed in: diya@mail.test (passenger)");
-  assert(textTree(elementsById["desk-content"]).includes("Test Passenger (passenger)"));
-  assert(textTree(elementsById["desk-content"]).includes("#610"));
-  assert(!textTree(elementsById["desk-content"]).includes("Stale Route"));
-  assert(!textTree(elementsById["desk-content"]).includes("#888"));
+  assert.strictEqual(elementsById["session-status"].textContent, "Signed in: diya@mail.test");
+  assert.strictEqual(elementsById["desk-content"].children.length, 0);
 })().catch(err => {
   console.error(err);
   process.exit(1);
