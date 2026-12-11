@@ -3,6 +3,8 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#f4f2ec">
+  <meta name="color-scheme" content="light">
   <meta name="seatdesk-api-base" content="http://127.0.0.1:8000">
   <meta name="description" content="Explore SeatDesk, a demo intercity bus app for searching trips, comparing operator timetables, and managing seat bookings across six Indian cities.">
   <link rel="canonical" href="https://seatdesk-frontend.onrender.com/">
@@ -36,6 +38,7 @@
   </script>
 </head>
 <body>
+  <a class="skip-link" href="#main">Skip to trips</a>
   <header class="site-header">
     <div class="navbar">
       <div class="brand">
@@ -56,7 +59,7 @@
     </div>
   </header>
 
-  <main class="container">
+  <main class="container" id="main" tabindex="-1">
     <section class="desk-hero">
       <div class="hero-banner">
         <div class="showcase-glow"></div>
@@ -140,7 +143,7 @@
         </label>
         <label class="field">
           <span>Max Fare (INR)</span>
-          <input id="max-fare" type="text" placeholder="e.g. 800">
+          <input id="max-fare" type="text" placeholder="e.g. 800" inputmode="numeric">
         </label>
         <button type="submit" class="search-btn">Search Trips</button>
       </form>
