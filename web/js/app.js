@@ -596,6 +596,7 @@ loginForm.addEventListener("submit", event => {
       if (result.status === 200 && result.data.access_token) {
         clearStoredSession();
         localStorage.setItem(TOKEN_KEY, result.data.access_token);
+        setAuthCardVisible(false);
         updateSessionIndicator(`Signed in: ${email}`);
         setMessage(`Logged in as ${email}`);
       } else {
@@ -636,6 +637,7 @@ if (registerForm) {
         if (result.status === 201 && result.data.access_token) {
           clearStoredSession();
           localStorage.setItem(TOKEN_KEY, result.data.access_token);
+          setAuthCardVisible(false);
           updateSessionIndicator(`Signed in: ${email} (passenger)`);
           setMessage(`Registered and signed in as ${email}`);
           registerForm.reset();
