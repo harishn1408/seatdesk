@@ -213,7 +213,46 @@ function setRoleDeskButtonLabel(loaded) {
   }
 }
 
+const AUTH_CARD_EXIT_MS = 320;
+let authCardExitAnimation = null;
+
 function setAuthCardVisible(visible) {
+  if (!visible && authCardExitAnimation) {
+    return;
+  }
+  if (visible && authCardExitAnimation) {
+    authCardExitAnimation.cancel();
+    authCardExitAnimation = null;
+  }
+  if (loginCardEl && !visible && !loginCardEl.classList.contains("is-hidden")) {
+    const reduceMotion =
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!reduceMotion && typeof loginCardEl.animate === "function") {
+      authCardExitAnimation = loginCardEl.animate(
+        [
+          { opacity: 1, transform: "translateY(0) scale(1)" },
+          { opacity: 0, transform: "translateY(24px) scale(0.98)" },
+        ],
+        { duration: AUTH_CARD_EXIT_MS, easing: "ease", fill: "forwards" }
+      );
+      authCardExitAnimation.onfinish = () => {
+        const animation = authCardExitAnimation;
+        authCardExitAnimation = null;
+        if (loginCardEl) {
+          loginCardEl.classList.add("is-hidden");
+        }
+        if (deskHeroEl) {
+          deskHeroEl.classList.add("is-authenticated");
+        }
+        if (animation) {
+          animation.cancel();
+        }
+      };
+      return;
+    }
+  }
   if (loginCardEl) {
     loginCardEl.classList.toggle("is-hidden", !visible);
   }
