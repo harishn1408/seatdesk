@@ -269,6 +269,38 @@ function setAuthError(text) {
   authErrorEl.classList.toggle("is-hidden", !text);
 }
 
+function reportAuthError(text) {
+  setAuthError(text);
+  setMessage(text);
+}
+
+function parseRoleFromToken(token) {
+  if (typeof token !== "string" || typeof atob !== "function") {
+    return null;
+  }
+  const parts = token.split(".");
+  if (parts.length !== 3 || !parts[1]) {
+    return null;
+  }
+  try {
+    const base64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), "=");
+    const payload = JSON.parse(atob(padded));
+    const role = payload && typeof payload.role === "string" ? payload.role : null;
+    return ["passenger", "conductor", "operator"].includes(role) ? role : null;
+  } catch {
+    return null;
+  }
+}
+
+function applyRoleFromToken(token, email, fallbackRole = null) {
+  const role = parseRoleFromToken(token) || fallbackRole;
+  updateRoleNavigation(role);
+  renderCachedResults();
+  setAuthCardVisible(false);
+  updateSessionIndicator(role ? `Signed in: ${email} (${role})` : `Signed in: ${email}`);
+}
+
 function updateRoleNavigation(role) {
   verifiedRole = ["passenger", "conductor", "operator"].includes(role) ? role : null;
   if (roleNavLinkEl) {
@@ -318,7 +350,10 @@ function setPrimaryNavigationCurrent(destination) {
 
 function focusLogin() {
   setAuthMode("login");
-  emailInput.focus();
+  emailInput.focus({ preventScroll: true });
+  if (loginCardEl && typeof loginCardEl.scrollIntoView === "function") {
+    loginCardEl.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
 }
 
 function clearStoredSession() {
@@ -635,18 +670,17 @@ loginForm.addEventListener("submit", event => {
       if (result.status === 200 && result.data.access_token) {
         clearStoredSession();
         localStorage.setItem(TOKEN_KEY, result.data.access_token);
-        setAuthCardVisible(false);
-        updateSessionIndicator(`Signed in: ${email}`);
+        applyRoleFromToken(result.data.access_token, email);
         setMessage(`Logged in as ${email}`);
       } else {
-        setMessage(extractDetail(result.data, "Login failed"));
+        reportAuthError(extractDetail(result.data, "Login failed"));
       }
     })
     .catch(() => {
       if (submitSessionSeq !== sessionSeq) {
         return;
       }
-      setMessage("Could not reach SeatDesk");
+      reportAuthError("Could not reach SeatDesk");
     })
     .finally(() => {
       finishButtonBusy(submitBtn, busyRequestSeq);
@@ -676,19 +710,18 @@ if (registerForm) {
         if (result.status === 201 && result.data.access_token) {
           clearStoredSession();
           localStorage.setItem(TOKEN_KEY, result.data.access_token);
-          setAuthCardVisible(false);
-          updateSessionIndicator(`Signed in: ${email} (passenger)`);
+          applyRoleFromToken(result.data.access_token, email, "passenger");
           setMessage(`Registered and signed in as ${email}`);
           registerForm.reset();
         } else {
-          setMessage(extractDetail(result.data, "Registration failed"));
+          reportAuthError(extractDetail(result.data, "Registration failed"));
         }
       })
       .catch(() => {
         if (submitSessionSeq !== sessionSeq) {
           return;
         }
-        setMessage("Could not reach SeatDesk");
+        reportAuthError("Could not reach SeatDesk");
       })
       .finally(() => {
         finishButtonBusy(submitBtn, busyRequestSeq);

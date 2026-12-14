@@ -73,7 +73,7 @@ For any shared or deployed instance, set `SEATDESK_ENV=production` and configure
 
 ### Switching to optional hosted PostgreSQL or Gemini
 
-- **PostgreSQL**: Install the optional Psycopg 3 binary driver with `pip install "psycopg[binary]==3.2.3"` and set `DATABASE_URL=postgresql+psycopg://<user>:<password>@<host>:5432/<db>`. On Render, keep `requirements.txt` unchanged and use `pip install -r requirements.txt "psycopg[binary]==3.2.3"` as the Build Command. For any shared or production run (`SEATDESK_ENV=production`), replace `.env.example`'s `JWT_SECRET` with a private random secret of at least 32 UTF-8 bytes (empty/short secrets are rejected, and production mode rejects the example dev secret with `RuntimeError`). Because seeded rows insert explicit primary-key `id` values, PostgreSQL identity sequences must be synced after seeding; `load_seed.py` executes `SELECT setval(pg_get_serial_sequence('<table>', 'id'), COALESCE((SELECT MAX(id) FROM <table>), 1))` for all five tables automatically when `engine.dialect.name == "postgresql"`.
+- **PostgreSQL**: Install the optional Psycopg 3 binary driver with `pip install "psycopg[binary]==3.2.3"` and set `DATABASE_URL=postgresql+psycopg://<user>:<password>@<host>:5432/<db>`. For any shared or production run (`SEATDESK_ENV=production`), replace `.env.example`'s `JWT_SECRET` with a private random secret of at least 32 UTF-8 bytes (empty/short secrets are rejected, and production mode rejects the example dev secret with `RuntimeError`). Because seeded rows insert explicit primary-key `id` values, PostgreSQL identity sequences must be synced after seeding; `load_seed.py` executes `SELECT setval(pg_get_serial_sequence('<table>', 'id'), COALESCE((SELECT MAX(id) FROM <table>), 1))` for all five tables automatically when `engine.dialect.name == "postgresql"`.
 - **Gemini**: Install `google-genai`, set `LLM_MODE=gemini`, and set `GEMINI_API_KEY` in `.env` (never commit `.env`).
 
 In the default mock mode, `extract_trip_query` delegates directly to `mock_llm.mock_parse_trip_request` (recognizing Bengaluru, Chennai, Hyderabad, Pune, Mumbai, and Goa) and validates the result against `TripQuery`, returning `502` when nothing matches or a `... to ...` route has no supported city.
@@ -90,7 +90,6 @@ Every interaction across the desk flows through a strict HTTP contract where rol
 
 | Method & Path | Role | Success | Failure cases |
 | --- | --- | --- | --- |
-| `GET /` | anyone | `200` service index (`service`, `docs`, `health`) | — |
 | `GET /health` | anyone | `200` `{"status": "ok"}` | — |
 | `POST /auth/register` | anyone | `201` `{"access_token", "token_type"}` | `400` email exists; `422` missing field or password `< 8` chars / `> 72` bytes |
 | `POST /auth/login` | anyone | `200` `{"access_token", "token_type"}` | `401` `Wrong email or password`; `422` missing or invalid email |

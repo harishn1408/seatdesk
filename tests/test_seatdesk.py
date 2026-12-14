@@ -76,8 +76,9 @@ class TestSeatDesk(unittest.TestCase):
         self.assertEqual(response.json(), {"status": "ok"})
 
     def test_removed_extra_health_route(self):
-        response = client.get("/health/db")
-        self.assertEqual(response.status_code, 404)
+        for path in ("/", "/health/db"):
+            response = client.get(path)
+            self.assertEqual(response.status_code, 404, path)
 
     def test_trips_total(self):
         response = client.get("/trips")
@@ -543,7 +544,8 @@ class TestSeatDesk(unittest.TestCase):
         self.assertIn("Mock search recognizes Bengaluru, Chennai, Hyderabad, Pune, Mumbai, and Goa", index_html)
         self.assertIn("<title>SeatDesk | Intercity Bus Trip Search &amp; Booking Demo</title>", index_html)
         self.assertIn('name="description"', index_html)
-        self.assertIn('rel="canonical"', index_html)
+        self.assertNotIn('rel="canonical"', index_html)
+        self.assertNotIn("seatdesk-frontend.onrender.com", index_html)
         self.assertIn('<link rel="icon" type="image/svg+xml" href="favicon.svg">', index_html)
         self.assertTrue((web_dir / "favicon.svg").is_file())
         schema_match = re.search(
@@ -555,6 +557,7 @@ class TestSeatDesk(unittest.TestCase):
         schema = json.loads(schema_match.group(1))
         self.assertEqual(schema["@type"], "WebApplication")
         self.assertEqual(schema["name"], "SeatDesk")
+        self.assertNotIn("url", schema)
         self.assertIn("demo intercity bus application", schema["description"])
         self.assertIn('<header class="auth-card-header">', index_html)
         self.assertIn('<nav class="primary-nav" aria-label="Primary navigation">', index_html)
@@ -614,6 +617,10 @@ class TestSeatDesk(unittest.TestCase):
         self.assertIn("repeat(auto-fit, minmax(220px, 1fr))", css_text)
         self.assertIn("#047857", css_text)
         self.assertNotIn("#059669", css_text)
+        self.assertIn("#login-card,\n#search-panel,", css_text)
+        mobile_css = css_text.split("@media (max-width: 640px) {", 1)[1].split("@media (max-width: 520px)", 1)[0]
+        self.assertIn("position: static;", mobile_css)
+        self.assertIn("flex-wrap: wrap;", mobile_css)
         eyebrow_block = css_text.split(".studio-eyebrow {", 1)[1].split("}", 1)[0]
         self.assertIn("#047857", eyebrow_block)
         self.assertNotIn("#10b981", eyebrow_block)
@@ -965,6 +972,7 @@ const ctx = {
     return deferFetch(url, options).promise;
   },
   Number, String, Array, Object, Math, JSON, Promise, Boolean, encodeURIComponent,
+  atob: str => Buffer.from(str, "base64").toString("binary"),
 };
 vm.createContext(ctx);
 vm.runInContext(apiCode + "\n" + appCode, ctx);
@@ -1193,6 +1201,7 @@ vm.runInContext(apiCode + "\n" + appCode, ctx);
   assert.strictEqual(store.seatdesk_token, "diya-token");
   assert.strictEqual(elementsById["session-status"].textContent, "Signed in: diya@mail.test (passenger)");
   assert.strictEqual(elementsById["message"].textContent, "Wrong email or password");
+  assert.strictEqual(elementsById["auth-error"].textContent, "Wrong email or password");
   assert(textTree(elementsById["desk-content"]).includes("#10"));
 
   elementsById["email"].value = "unknown@mail.test";
@@ -1208,6 +1217,7 @@ vm.runInContext(apiCode + "\n" + appCode, ctx);
   await flush();
   assert.strictEqual(store.seatdesk_token, "diya-token");
   assert.strictEqual(elementsById["message"].textContent, "Could not reach SeatDesk");
+  assert.strictEqual(elementsById["auth-error"].textContent, "Could not reach SeatDesk");
   assert(textTree(elementsById["desk-content"]).includes("#10"));
 
   // 3. Stale AI search, advisory search, timetable, and Role Desk pagination failure/races
@@ -1766,6 +1776,33 @@ vm.runInContext(apiCode + "\n" + appCode, ctx);
   await flush();
   assert.strictEqual(elementsById["session-status"].textContent, "Signed in: diya@mail.test");
   assert.strictEqual(elementsById["desk-content"].children.length, 0);
+
+  // Real 3-part JWT unlocks role nav & updates cached Book buttons with zero extra API calls
+  elementsById["origin"].value = "Pune";
+  elementsById["destination"].value = "Goa";
+  elementsById["search-form"].dispatch("submit");
+  pending.shift().resolve(200, {
+    items: [{ id: 1, origin: "Pune", destination: "Goa", departure_at: "2026-06-15T06:00:00", bus_type: "sleeper", base_fare_inr: 620, capacity: 40, available_seats: 35 }],
+    total: 1,
+    page: 1,
+    limit: 20,
+  });
+  await flush();
+  assert(textTree(elementsById["trip-list"]).includes("Book 1 seat"));
+
+  const opsPayload = Buffer.from(JSON.stringify({ sub: "1", role: "operator" })).toString("base64url");
+  const opsJwt = `eyJhbGciOiJIUzI1NiJ9.${opsPayload}.sig`;
+  const jwtLoginStart = requestLog.length;
+  elementsById["email"].value = "ops.manager@seatdesk.test";
+  elementsById["password"].value = "SeatDesk@2026";
+  elementsById["login-form"].dispatch("submit");
+  pending.pop().resolve(200, { access_token: opsJwt, token_type: "bearer" });
+  await flush();
+  assert.deepStrictEqual(loggedPathsSince(jwtLoginStart), ["/auth/login"]);
+  assert.strictEqual(elementsById["session-status"].textContent, "Signed in: ops.manager@seatdesk.test (operator)");
+  assert.strictEqual(elementsById["role-nav-link"].hasAttribute("hidden"), false);
+  assert.strictEqual(elementsById["role-nav-link"].textContent, "Operations");
+  assert(!textTree(elementsById["trip-list"]).includes("Book 1 seat"));
 })().catch(err => {
   console.error(err);
   process.exit(1);

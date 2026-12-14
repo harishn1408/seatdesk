@@ -44,7 +44,7 @@ def _resolve_jwt_secret() -> str:
         and (is_local_env or configured != _DEV_FALLBACK_JWT_SECRET)
     ):
         return configured
-    raise RuntimeError("JWT_SECRET must be set to a private >=32-byte secret outside local SQLite development")
+    raise RuntimeError("JWT_SECRET must be set to a private >=32-byte secret when running in production or without a local >=32-byte key")
 
 
 JWT_SECRET = _resolve_jwt_secret()
