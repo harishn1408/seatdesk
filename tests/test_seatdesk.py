@@ -618,6 +618,8 @@ class TestSeatDesk(unittest.TestCase):
         self.assertIn("#047857", css_text)
         self.assertNotIn("#059669", css_text)
         self.assertIn("#login-card,\n#search-panel,", css_text)
+        self.assertIn("grid-template-columns: auto auto minmax(0, 1fr);", css_text)
+        self.assertIn("@media (max-width: 1220px) and (min-width: 641px)", css_text)
         mobile_css = css_text.split("@media (max-width: 640px) {", 1)[1].split("@media (max-width: 520px)", 1)[0]
         self.assertIn("position: static;", mobile_css)
         self.assertIn("flex-wrap: wrap;", mobile_css)
